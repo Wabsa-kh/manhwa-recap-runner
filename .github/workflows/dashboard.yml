@@ -16,8 +16,12 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+      - name: Stage the hosted queue
+        run: |
+          mkdir -p pages
+          cp dashboard/index.html dashboard/dashboard.js dashboard/style.css pages/
       - uses: actions/upload-pages-artifact@v4
         with:
-          path: dashboard
+          path: pages
       - id: deployment
         uses: actions/deploy-pages@v4

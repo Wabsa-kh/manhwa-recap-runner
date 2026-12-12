@@ -31,6 +31,26 @@ def pcm(wav):
     return samples[max(0, audible[0]-960):audible[-1]+1921].tobytes()
 
 
+def _write_audio(path, audio):
+    with NamedTemporaryFile(dir=path.parent, delete=False) as file:
+        temp = Path(file.name)
+        file.write(audio)
+    try:
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def _warm_audio(line, wav):
+    from .warm_voice import remove_warm_up
+    speech = remove_warm_up(line, pcm(wav), RATE)
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as writer:
+        writer.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
+        writer.writeframes(speech)
+    return buffer.getvalue()
+
+
 class Narrator:
     def __init__(self, cache, wpm):
         self.cache = Path(cache)
@@ -55,6 +75,12 @@ class Narrator:
         target = self.cache / f"{leaf}.wav"
         if target.is_file():
             return pcm(target.read_bytes())
+        raw = target.with_suffix(".raw.wav")
+        if warm and raw.is_file():
+            wav = _warm_audio(line, raw.read_bytes())
+            speech = pcm(wav)
+            _write_audio(target, wav)
+            return speech
         if not self.key:
             raise ValueError("Set GEMINI_API_KEY to generate uncached narration.")
         for attempt in range(5):
@@ -70,23 +96,11 @@ class Narrator:
                          if part.get("type") == "audio" and part.get("data")]
                 if result.get("status", "completed") == "completed" and len(audio) == 1:
                     wav = base64.b64decode(audio[0], validate=True)
-                    speech = pcm(wav)
                     if warm:
-                        from .warm_voice import remove_warm_up
-                        speech = remove_warm_up(line, speech, RATE)
-                        buffer = io.BytesIO()
-                        with wave.open(buffer, "wb") as writer:
-                            writer.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
-                            writer.writeframes(speech)
-                        wav = buffer.getvalue()
-                        speech = pcm(wav)
-                    with NamedTemporaryFile(dir=self.cache, delete=False) as file:
-                        temp = Path(file.name)
-                        file.write(wav)
-                    try:
-                        temp.replace(target)
-                    finally:
-                        temp.unlink(missing_ok=True)
+                        _write_audio(raw, wav)
+                        wav = _warm_audio(line, wav)
+                    speech = pcm(wav)
+                    _write_audio(target, wav)
                     return speech
             elif response is not None and response.status_code not in {408, 429, 500, 502, 503, 504}:
                 raise RuntimeError(f"Gemini TTS returned HTTP {response.status_code}. Check the key and model access.")

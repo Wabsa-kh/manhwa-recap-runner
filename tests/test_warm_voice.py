@@ -18,3 +18,10 @@ class WarmVoiceTest(unittest.TestCase):
         words = [SimpleNamespace(word="changed", start=3, end=4)]
         with self.assertRaises(ValueError):
             opening_time("The man waited outside.", words)
+
+    def test_recognizer_can_merge_the_last_two_lead_in_words(self):
+        line = "Monsters started showing up."
+        prefix = LEAD_IN.split()[:-2] + ["interview"]
+        words = [SimpleNamespace(word=token, start=i*.3, end=i*.3+.22)
+                 for i, token in enumerate(prefix + line.split())]
+        self.assertGreater(opening_time(line, words), words[len(prefix)-1].end)

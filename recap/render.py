@@ -430,7 +430,7 @@ def render(manifest, ingest_dir, story, output, *, narrated=False):
                 if i == 0 and warm:
                     try:
                         samples = narrator.speak(line, warm=True)
-                    except ValueError as exc:
+                    except (ValueError, OSError, ImportError) as exc:
                         print(f"Warm-up was discarded ({exc}). Regenerating the opening without it.", flush=True)
                         samples = narrator.speak(line)
                 else:

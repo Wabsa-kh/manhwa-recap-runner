@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Manhwa Recap Studio</title>
+  <link rel="stylesheet" href="/local.css">
+  <script type="module" src="/local.js"></script>
+</head>
+<body>
+  <aside>
+    <div class="mark" aria-hidden="true">M</div>
+    <a href="#new">New recap</a>
+    <a href="#queue">Queue</a>
+    <a href="#library">Library</a>
+    <a href="#audio">Audio</a>
+    <a href="https://wabsa-kh.github.io/manhwa-recap-runner/" target="_blank" rel="noreferrer">Hosted queue ↗</a>
+  </aside>
+  <main>
+    <header><div><h1>Manhwa Recap Studio</h1><p>Local production</p></div><span id="connection">Connecting…</span></header>
+    <p id="message" aria-live="polite"></p>
+    <div class="columns">
+      <section id="new">
+        <h2>New recap</h2>
+        <form id="job">
+          <label>Source type <select name="mode"><option value="link">WeebCentral series</option><option value="folder">Local chapter folder</option></select></label>
+          <label>Series URL or folder path <input name="source" required placeholder="https://weebcentral.com/series/…"></label>
+          <label>Through chapter <input name="last" type="number" value="5" min="1" max="500" required></label>
+          <label class="check"><input name="narrate" type="checkbox" checked> Generate Charon narration</label>
+          <button>Queue recap</button>
+        </form>
+      </section>
+      <section id="queue"><h2>Queue</h2><div id="jobs"></div></section>
+    </div>
+    <section id="library"><h2>Video library</h2><div id="movies"></div></section>
+    <section id="audio">
+      <h2>Audio</h2>
+      <p id="voice-status"></p>
+      <form id="key"><label>Gemini API key for this session <input name="key" type="password" autocomplete="off" required></label><button>Connect voice</button></form>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,5 +1,7 @@
 # Make a recap
 
+Double-click **Open Manhwa Dashboard.cmd** to queue a WeebCentral link or a local chapter folder, see worker progress, pause or resume work, and play finished videos. The dashboard is served on this PC. Its queue survives a restart. Add a Gemini key in Audio to generate narration during that dashboard session. The hosted queue is available separately in the sidebar.
+
 1. Open **recap.toml**. Paste your series URL into `links`. The example is already set up for the five episodes on this PC.
 2. Double-click **Start Recap.cmd**. On first use, enter your NVIDIA key. You can save it in Windows Credential Manager. If the key was shared in a chat, replace it in NVIDIA's dashboard before saving it for regular use.
 3. Find the joined movie and recording script in **runs/series/library/** under the series name. Each individual video, editable Shotcut project, timing sheet and credits are under **runs/series/videos/**. Keep the `art` folder beside the `.mlt` project. The MP4 is silent so you can record your own voice-over.
