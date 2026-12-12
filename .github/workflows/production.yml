@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   production:
-    if: inputs.backend != '' || vars.MANHWA_PRODUCTION_ENABLED == '1'
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (inputs.backend != '' || vars.MANHWA_PRODUCTION_ENABLED == '1')
     runs-on: ubuntu-24.04
     timeout-minutes: 340
     steps:
@@ -46,5 +46,10 @@ jobs:
           SUPABASE_OWNER_ID: ${{ vars.MANHWA_SUPABASE_OWNER_ID }}
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          YOUTUBE_TOKEN_JSON: ${{ secrets.MANHWA_YOUTUBE_TOKEN_JSON }}
+          YOUTUBE_CHANNEL_ID: ${{ vars.MANHWA_YOUTUBE_CHANNEL_ID }}
+          MANHWA_YOUTUBE_ENABLED: ${{ vars.MANHWA_YOUTUBE_ENABLED || '0' }}
+          MANHWA_UPLOAD_PARTS: ${{ vars.MANHWA_UPLOAD_PARTS || '0' }}
+          MANHWA_CLEAN_AFTER_UPLOAD: ${{ vars.MANHWA_CLEAN_AFTER_UPLOAD || '0' }}
           RECAP_WARM_VOICE: '1'
         run: bash .github/scripts/production.sh

@@ -18,14 +18,17 @@
   <section id="production" hidden>
     <h2>Queue a series</h2>
     <form id="queue">
+      <label>Display title <input name="title" maxlength="150" placeholder="Optional"></label>
       <label>WeebCentral series URL <input name="series_url" type="url" required></label>
+      <label>First chapter <input name="first_chapter" type="number" min="1" max="10000" value="1" required></label>
       <label>Last chapter <input name="last_chapter" type="number" min="1" max="10000" value="5" required></label>
+      <label>Target minutes per video <input name="target_minutes" type="number" min="1" max="120" value="10" required></label>
       <button>Queue recap</button>
     </form>
     <h2>Queued series</h2>
     <ul id="queued"></ul>
     <div class="toolbar"><h2>Worker history</h2><button id="refresh">Refresh</button></div>
-    <table><thead><tr><th>Run</th><th>Status</th><th>Worker</th><th>Chapters saved</th><th>Updated</th></tr></thead><tbody id="runs"></tbody></table>
+    <table><thead><tr><th>Run</th><th>Status</th><th>Stage</th><th>Chapters saved</th><th>Updated</th><th>Outputs</th></tr></thead><tbody id="runs"></tbody></table>
   </section>
 </main>
 </html>

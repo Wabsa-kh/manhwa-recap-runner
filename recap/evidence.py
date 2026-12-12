@@ -217,6 +217,7 @@ def _read_native(client, chapter, scenes, root, *, verify=False):
 
 
 def _collect(client, batches, root, workers, read, **options):
+    from .progress import report as progress
     results = {}
     with ThreadPoolExecutor(max_workers=workers) as executor:
         futures = [executor.submit(read, client, name, scenes, root, **options)
@@ -227,6 +228,8 @@ def _collect(client, batches, root, workers, read, **options):
                     results[item["id"]] = item
                 if n % 12 == 0 or n == len(futures):
                     print(f"Read {n}/{len(futures)} evidence boards.", flush=True)
+                    if not options.get("verify"):
+                        progress("read",current=n,total=len(futures))
         except BaseException:
             for future in futures:
                 future.cancel()

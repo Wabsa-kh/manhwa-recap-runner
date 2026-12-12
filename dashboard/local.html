@@ -13,30 +13,55 @@
     <a href="#new">New recap</a>
     <a href="#queue">Queue</a>
     <a href="#library">Library</a>
-    <a href="#audio">Audio</a>
-    <a href="https://wabsa-kh.github.io/manhwa-recap-runner/" target="_blank" rel="noreferrer">Hosted queue ↗</a>
+    <a href="#audio">Connections</a>
+    <a href="/cloud/">GitHub production</a>
   </aside>
   <main>
     <header><div><h1>Manhwa Recap Studio</h1><p>Local production</p></div><span id="connection">Connecting…</span></header>
     <p id="message" aria-live="polite"></p>
+    <div class="overview" aria-label="Production totals">
+      <div><span>Queued</span><strong id="count-queued">0</strong></div>
+      <div><span>Running</span><strong id="count-running">0</strong></div>
+      <div><span>Chapters saved</span><strong id="count-chapters">0</strong></div>
+      <div><span>Finished videos</span><strong id="count-movies">0</strong></div>
+    </div>
     <div class="columns">
       <section id="new">
         <h2>New recap</h2>
         <form id="job">
+          <label>Display title <input name="title" maxlength="150" placeholder="Optional"></label>
           <label>Source type <select name="mode"><option value="link">WeebCentral series</option><option value="folder">Local chapter folder</option></select></label>
           <label>Series URL or folder path <input name="source" required placeholder="https://weebcentral.com/series/…"></label>
-          <label>Through chapter <input name="last" type="number" value="5" min="1" max="500" required></label>
+          <div class="form-pair">
+            <label>First chapter <input name="first" type="number" value="1" min="1" max="10000" required></label>
+            <label>Last chapter <input name="last" type="number" value="5" min="1" max="10000" required></label>
+          </div>
+          <label>Target minutes per video <input name="minutes" type="number" value="10" min="1" max="120" required></label>
           <label class="check"><input name="narrate" type="checkbox" checked> Generate Charon narration</label>
           <button>Queue recap</button>
         </form>
       </section>
-      <section id="queue"><h2>Queue</h2><div id="jobs"></div></section>
+      <section id="queue">
+        <h2>Production queue</h2>
+        <label>Show <select id="job-filter"><option value="">All jobs</option><option>Queued</option><option>Running</option><option>Paused</option><option>Needs attention</option><option>Completed</option></select></label>
+        <div id="jobs"></div>
+      </section>
     </div>
     <section id="library"><h2>Video library</h2><div id="movies"></div></section>
     <section id="audio">
-      <h2>Audio</h2>
+      <h2>Local connections</h2>
+      <p id="reading-status"></p>
+      <form id="reading-key"><label>NVIDIA API key for this session <input name="key" type="password" autocomplete="off" required></label><button>Connect reader</button></form>
       <p id="voice-status"></p>
       <form id="key"><label>Gemini API key for this session <input name="key" type="password" autocomplete="off" required></label><button>Connect voice</button></form>
+    </section>
+    <section id="cloud-worker">
+      <h2>GitHub worker</h2>
+      <form id="hosted-run">
+        <label>Render worker <select name="backend"><option value="github">GitHub</option><option value="colab">Colab</option></select></label>
+        <button>Run hosted queue now</button>
+      </form>
+      <p><a href="/cloud/">Open hosted queue</a> · <a href="https://github.com/Wabsa-kh/manhwa-recap-runner/actions" target="_blank" rel="noreferrer">GitHub run logs</a></p>
     </section>
   </main>
 </body>

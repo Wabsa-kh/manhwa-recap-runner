@@ -400,6 +400,7 @@ def _beat_pictures(beat, total_frames, sources, ordinal, ingest_dir, kinds):
 
 def render(manifest, ingest_dir, story, output, *, narrated=False):
     """Build recap.mp4, recap.mlt, editable art, visual QA, credits and VO cues."""
+    from .progress import report as progress
     ingest_dir, output = Path(ingest_dir), Path(output)
     output.mkdir(parents=True, exist_ok=True)
     prepare_pictures(manifest, ingest_dir)
@@ -426,6 +427,7 @@ def render(manifest, ingest_dir, story, output, *, narrated=False):
             warm = story.get("narration_warm_up", os.environ.get("RECAP_WARM_VOICE") == "1")
             # Store paths/sizes on disk, rather than retaining an entire feature in memory.
             for i, beat in enumerate(story["beats"]):
+                progress("narrate",current=i,total=len(ids))
                 line = beat["line"].strip()
                 if i == 0 and warm:
                     try:
@@ -530,6 +532,7 @@ def render(manifest, ingest_dir, story, output, *, narrated=False):
                 cursor += nframes
         (staging/"motion").mkdir()
         for i,shot in enumerate(shots):
+            progress("render",current=i,total=len(shots))
             path = staging/f"clip-{i:04}.mp4"
             _encode(shot, path, staging)
             if any(shot.get(name) for name in ("tilt", "paper_in", "paper_out")):

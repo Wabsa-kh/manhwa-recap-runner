@@ -23,6 +23,7 @@ def metadata(source):
 
 
 def main(argv=None):
+    from .progress import report as progress
     parser = argparse.ArgumentParser(description="Make an evidence-linked comic recap.")
     sub = parser.add_subparsers(dest="command", required=True)
     run = sub.add_parser("run", help="Reconstruct, read, write, review and render.")
@@ -75,6 +76,7 @@ def main(argv=None):
             if not args.until_done or args.plan or not report:
                 break
         if args.combine and not args.plan:
+            progress("assemble")
             from .library import assemble
             for movie in assemble(args.config, args.out):
                 print(f"Full video: {movie}", flush=True)
@@ -114,6 +116,7 @@ def main(argv=None):
             raise RuntimeError("Another job is already using this output folder.") from exc
         client = NIM(out / "cache")
         try:
+            progress("download")
             manifest = ingest(source, out / "ingest", chapters=args.chapters, chapter_offset=args.chapter_offset)
             source_map = source / ".source-chapters.json"
             if source_map.is_file():
@@ -125,6 +128,7 @@ def main(argv=None):
             save_json(out / "ingest" / "manifest.json", manifest)
             print(f"Reconstructed {sum(c['strip_count'] for c in manifest['chapters'])} strips "
                   f"across {len(manifest['chapters'])} chapters.", flush=True)
+            progress("read")
             obs = observe(client, manifest, out / "ingest", out, args.workers, native=args.reading == "native")
             if args.read_only:
                 print("Chapter reading is saved for the complete video.", flush=True)
@@ -132,6 +136,7 @@ def main(argv=None):
             from .continuity import build_outline
             from .story import write_story
             from .render import render, prepare_pictures
+            progress("write")
             outline = build_outline(client, manifest, obs, out, args.workers)
             notes = json.loads(args.editor_notes.read_text(encoding="utf-8-sig")) if args.editor_notes else []
             if not isinstance(notes, list) or any(not isinstance(n, dict) or not isinstance(n.get("note"), str)

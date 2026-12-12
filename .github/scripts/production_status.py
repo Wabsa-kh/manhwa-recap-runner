@@ -23,11 +23,10 @@ def main():
         for ledger in root.glob("checkpoint/*/volumes.json"):
             chapters += sum(len(row["chapters"]) for row in json.loads(ledger.read_text(encoding="utf8")))
     headers = {"apikey": secret}
+    run_id = f"{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
     if status == "claim":
-        response = requests.get(url+"/rest/v1/production_queue", headers=headers, params={
-            "select": "id,series_url,last_chapter", "owner_id": f"eq.{owner}",
-            "status": "in.(queued,running,paused)", "order": "created_at.asc", "limit": 1,
-        }, timeout=15)
+        response = requests.post(url+"/rest/v1/rpc/claim_production",headers=headers,
+                                 json={"owner":owner,"worker":run_id},timeout=15)
         response.raise_for_status()
         rows = response.json()
         if rows:
@@ -35,23 +34,53 @@ def main():
             template = Path("recap.cloud.toml").read_text(encoding="utf8")
             quoted = json.dumps(job["series_url"])
             template = template.replace('"https://example.org/replace-with-your-series"', quoted)
-            Path(sys.argv[2]).write_text(template + f"\nlast_chapter = {int(job['last_chapter'])}\n", encoding="utf8")
+            template = template.replace("target_minutes = 10",f"target_minutes = {int(job['target_minutes'])}",1)
+            title = json.dumps(job.get("title") or "Full story",ensure_ascii=False)
+            Path(sys.argv[2]).write_text(template + f"\nfirst_chapter = {int(job['first_chapter'])}\n"
+                                         f"last_chapter = {int(job['last_chapter'])}\n"
+                                         f"\n[release]\ntitle = {title}\n", encoding="utf8")
             print(job["id"])
         return
     queue_id = os.getenv("QUEUE_ID", "")
-    if queue_id:
+    if status == "held":
+        if not queue_id:
+            return
+        response = requests.get(url+"/rest/v1/production_queue",headers=headers,params={
+            "id":f"eq.{queue_id}","owner_id":f"eq.{owner}","select":"operator_hold",
+        },timeout=12)
+        response.raise_for_status()
+        if any(row["operator_hold"] for row in response.json()):
+            print("yes")
+        return
+    if queue_id and status!="heartbeat":
         change = requests.patch(url+"/rest/v1/production_queue", headers=headers, params={
-            "owner_id":f"eq.{owner}", "id":f"eq.{queue_id}",
-        }, json={"status":status},timeout=15)
+            "owner_id":f"eq.{owner}", "id":f"eq.{queue_id}", "worker_run_id":f"eq.{run_id}",
+        }, json={"status":status,**({"lease_until":None} if status!="running" else {})},timeout=15)
         if not change.ok:
             print(f"Queue update returned HTTP {change.status_code}.", file=sys.stderr)
+    from recap.progress import read
+
+    progress = read(os.getenv("RECAP_PROGRESS_FILE",""))
+    outputs = []
+    if root and status!="heartbeat":
+        for movie in sorted(root.glob("library/*/full-recap.mp4")):
+            if (movie.parent/"assembly.json").is_file():
+                outputs.append({"name":"Full recap","bytes":movie.stat().st_size})
+        for path in sorted(root.glob("checkpoint/releases/*.json")):
+            release = read(path)
+            if release.get("verified_private"):
+                outputs.append({"name":release.get("title","Private upload"),"youtube_id":release["video_id"]})
+    body = {
+        "run_id":run_id,"owner_id":owner,"queue_id":queue_id or None,
+        "status":"running" if status=="heartbeat" else status,"backend":os.getenv("BACKEND","github"),
+        "chapters":chapters,"updated_at":datetime.now(timezone.utc).isoformat(),
+        "progress":progress,
+    }
+    if status!="heartbeat":
+        body["outputs"] = outputs
     response = requests.post(url+"/rest/v1/production_runs", headers={
         "apikey": secret, "Prefer": "resolution=merge-duplicates,return=minimal",
-    }, json={
-        "run_id": f"{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}",
-        "owner_id": owner, "status": status, "backend": os.getenv("BACKEND", "github"),
-        "chapters": chapters, "updated_at": datetime.now(timezone.utc).isoformat(),
-    }, timeout=15)
+    },json=body,timeout=15)
     if not response.ok:
         print(f"Dashboard update returned HTTP {response.status_code}.", file=sys.stderr)
 

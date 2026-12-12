@@ -6,6 +6,7 @@ umask 077
 : "${NVIDIA_API_KEY:?Add NVIDIA_API_KEY to this repository}"
 : "${GEMINI_API_KEY:?Add GEMINI_API_KEY to this repository}"
 scratch=$(mktemp -d)
+export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
 export RCLONE_CONFIG="$scratch/drive.conf"
 printf '%s' "$RCLONE_CONFIG_CONTENT" > "$RCLONE_CONFIG"
 unset RCLONE_CONFIG_CONTENT
@@ -15,6 +16,7 @@ rclone config dump | python -c 'import json,sys; config=json.load(sys.stdin); sy
 state="${base}manhwa-production/state"
 prod="$scratch/job"
 mkdir -p "$prod/output" "$prod/data/cloud-source"
+export RECAP_PROGRESS_FILE="$prod/output/.production-progress.json"
 trap 'rm -rf -- "$scratch"' EXIT
 cp -R recap requirements.txt "$prod/"
 cp recap.cloud.toml "$prod/recap.toml"
@@ -42,7 +44,7 @@ python .github/scripts/production_status.py running
 status=0
 if [[ "$BACKEND" == 'colab' ]]; then
     : "${COLAB_ADC_JSON:?Add the new Colab OAuth file as MANHWA_COLAB_ADC}"
-    python -m pip install 'google-colab-cli'
+    python -m pip install 'google-colab-cli==0.8.0'
     export GOOGLE_APPLICATION_CREDENTIALS="$scratch/colab-adc.json"
     printf '%s' "$COLAB_ADC_JSON" > "$GOOGLE_APPLICATION_CREDENTIALS"
     unset COLAB_ADC_JSON
@@ -59,7 +61,35 @@ if [[ "$BACKEND" == 'colab' ]]; then
     status=$(cat "$prod/worker-status")
     [[ "$status" =~ ^[0-9]+$ ]]
 else
-    (cd "$prod" && timeout 235m python -m recap series --config recap.toml --out output --until-done --narrate --combine) >"$scratch/worker.log" 2>&1 || status=$?
+    (cd "$prod" && exec timeout --kill-after=30s 235m python -m recap series --config recap.toml --out output --until-done --narrate --combine) >"$scratch/worker.log" 2>&1 &
+    job=$!
+    (
+        while kill -0 "$job" 2>/dev/null; do
+            python .github/scripts/production_status.py heartbeat "$prod/output"
+            if [[ "$(python .github/scripts/production_status.py held)" == yes ]]; then
+                kill -TERM "$job" 2>/dev/null || true
+                break
+            fi
+            sleep 30
+        done
+    ) &
+    monitor=$!
+    (
+        while kill -0 "$job" 2>/dev/null; do
+            python -m recap.checkpoint "$prod/output" "$state/output" "$scratch/accepted-checkpoint" || true
+            for check in {1..18}; do
+                kill -0 "$job" 2>/dev/null || exit 0
+                sleep 5
+            done
+        done
+    ) &
+    checkpoints=$!
+    wait "$job" || status=$?
+    kill "$monitor" 2>/dev/null || true
+    wait "$monitor" 2>/dev/null || true
+    # Allow the last in-flight immutable-volume transfer to finish before
+    # writing the complete checkpoint, so an old ledger cannot land later.
+    wait "$checkpoints" 2>/dev/null || true
 fi
 
 # Publish media/cache first. A restored receipt must never point to an incomplete upload.
@@ -82,15 +112,36 @@ from pathlib import Path
 prod = Path(sys.argv[1])
 with (prod/"recap.toml").open("rb") as file:
     config = tomllib.load(file)
-last = config["source"][config["links"][0]]["last_chapter"]
+source = config["source"][config["links"][0]]
+first,last = source.get("first_chapter",1),source["last_chapter"]
 ordinals = set()
 for ledger in (prod/"output/checkpoint").glob("*/volumes.json"):
     for row in json.loads(ledger.read_text(encoding="utf-8")):
         ordinals.update(chapter["ordinal"] for chapter in row["chapters"])
-if not set(range(1, last+1)).issubset(ordinals):
+if not set(range(first,last+1)).issubset(ordinals):
     print("The available source did not reach the ending chapter in the queue.")
     sys.exit(75)
 PY
+fi
+if [[ "$status" == 0 && "${MANHWA_YOUTUBE_ENABLED:-0}" == 1 ]]; then
+    release_options=()
+    if [[ "${MANHWA_UPLOAD_PARTS:-0}" == 1 ]]; then release_options+=(--include-parts); fi
+    python -m recap.release --output "$prod/output" --remote "$state/output" \
+        "${release_options[@]}" \
+        --title "Manhwa recap | $(
+            python - "$prod/recap.toml" <<'PY'
+import sys,tomllib
+from pathlib import Path
+with Path(sys.argv[1]).open("rb") as f:
+    data = tomllib.load(f)
+print(data.get("release",{}).get("title") or "Full story")
+PY
+        )" || status=$?
+    if [[ "$status" == 0 && "${MANHWA_CLEAN_AFTER_UPLOAD:-0}" == 1 ]]; then
+        rclone delete "$state/output" --include '/videos/*/*/cache/**' \
+            --include '/videos/*/*/ingest/**' --include '/sources/**' \
+            --drive-use-trash=true || status=$?
+    fi
 fi
 if [[ "$status" == 0 ]]; then
     python .github/scripts/production_status.py completed "$prod/output"

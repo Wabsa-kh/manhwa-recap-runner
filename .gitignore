@@ -3,6 +3,7 @@ __pycache__/
 .venv/
 .env
 .env.*
+.private/
 data/
 work/
 runs/

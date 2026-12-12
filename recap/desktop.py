@@ -16,10 +16,23 @@ import webbrowser
 
 from .jobs import _job_lock
 from .nim import save_json
+from .progress import read as progress_snapshot
 
 
 ROOT = Path(__file__).resolve().parent.parent
 ASSETS = ROOT / "dashboard"
+RUNNER_REPO = "Wabsa-kh/manhwa-recap-runner"
+
+
+def saved_chapters(output):
+    chapters = set()
+    for ledger in output.glob("checkpoint/*/volumes.json"):
+        try:
+            records = json.loads(ledger.read_text(encoding="utf-8"))
+            chapters.update(c["ordinal"] for part in records for c in part["chapters"])
+        except (OSError,ValueError,TypeError,KeyError):
+            continue
+    return chapters
 
 
 class Queue:
@@ -33,6 +46,7 @@ class Queue:
         self.current = None
         self.closing = False
         self.gemini = os.environ.get("GEMINI_API_KEY", "")
+        self.nvidia = os.environ.get("NVIDIA_API_KEY", "")
         for job in self.jobs:
             if job["status"] == "Running":
                 job["status"] = "Paused"
@@ -43,27 +57,34 @@ class Queue:
 
     def add(self, data):
         source = str(data.get("source", "")).strip()
+        source_label = None
         mode = data.get("mode")
         if mode == "link":
             if not re.fullmatch(r"https://(?:www\.)?weebcentral\.com/series/[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)?/?", source):
                 raise ValueError("Enter a WeebCentral series URL.")
+            segments = urlsplit(source).path.strip("/").split("/")
+            source_label = segments[-1].replace("-", " ")
+            source = "https://weebcentral.com/series/" + segments[1]
         elif mode == "folder" and source and Path(source).expanduser().is_dir():
             source = str(Path(source).expanduser().resolve())
         else:
             raise ValueError("Enter a local chapter folder that exists on this PC.")
-        last = int(data.get("last", 5))
-        if not 1 <= last <= 500:
-            raise ValueError("Choose an ending chapter from 1 to 500.")
+        first,last = int(data.get("first",1)),int(data.get("last",5))
+        minutes = float(data.get("minutes",10))
+        if not 1 <= first <= last <= 10000 or not 1<=minutes<=120:
+            raise ValueError("Choose an ordered chapter range and a target of 1 to 120 minutes.")
         narrated = bool(data.get("narrate"))
         with self.ready:
             if narrated and not self.gemini:
                 raise ValueError("Add the Gemini key in Audio settings, or clear Generate narration.")
-            if any(j["source"] == source and j["last"] == last and j["narrate"] == narrated
+            if any(j["source"] == source and j["last"] == last and j.get("first",1)==first
+                   and j.get("minutes",10)==minutes and j["narrate"] == narrated
                    and j["status"] != "Completed" for j in self.jobs):
                 raise ValueError("That recap is already in the queue. Use Resume to continue it.")
             job = {"id": uuid.uuid4().hex, "source": source, "mode": mode,
-                   "label": Path(urlsplit(source).path.rstrip("/")).name if mode == "link" else Path(source).name,
-                   "last": last, "narrate": narrated, "status": "Queued"}
+                   "label": str(data.get("title") or "").strip()[:150] or
+                   (source_label if mode == "link" else Path(source).name),
+                   "first":first, "last":last, "minutes":minutes, "narrate":narrated, "status":"Queued"}
             self.jobs.append(job)
             self.save()
             self.ready.notify_all()
@@ -72,19 +93,24 @@ class Queue:
         folder = self.root/job["id"]
         folder.mkdir(exist_ok=True)
         cli = [sys.executable, "-m", "recap"]
+        first = job.get("first",1)
+        minutes = job.get("minutes",10)
         if job["mode"] == "link":
             link = json.dumps(job["source"])
             config = folder/"recap.toml"
             config.write_text(f"links = [{link}]\n[session]\nmax_quota_wait_hours = 0\n"
-                              f"[video]\nwpm = 200\n[source.{link}]\nlast_chapter = {job['last']}\n",
+                              f"[video]\nwpm = 200\ntarget_minutes = {minutes}\n"
+                              f"[source.{link}]\nfirst_chapter = {first}\nlast_chapter = {job['last']}\n",
                               encoding="utf8")
             args = ["series", "--config", str(config), "--out", str(folder/"output"),
                     "--until-done", "--combine"]
         else:
             from .ingest import _sources
-            last = min(job["last"], len(_sources(Path(job["source"]))))
+            last = job["last"]
+            if last>len(_sources(Path(job["source"]))):
+                raise ValueError("The local folder does not contain the full selected chapter range.")
             args = ["run", "--source", job["source"], "--out", str(folder/"output"), "--wpm", "200",
-                    "--chapters", *map(str, range(1, last+1))]
+                    "--target-words",str(round(minutes*200)),"--chapters",*map(str,range(first,last+1))]
         return cli + args + (["--narrate"] if job["narrate"] else [])
 
     def work(self):
@@ -101,6 +127,9 @@ class Queue:
                 log.parent.mkdir(exist_ok=True)
                 try:
                     env = {**os.environ, "GEMINI_API_KEY": self.gemini, "PYTHONUNBUFFERED": "1",
+                           **({"NVIDIA_API_KEY":self.nvidia} if self.nvidia else {}),
+                           "RECAP_PROGRESS_FILE": str(log.parent/"progress.json"),
+                           "RECAP_WARM_VOICE": "1",
                            "RECAP_NARRATION": "1" if job["narrate"] else "0"}
                     with log.open("ab") as output:
                         self.process = subprocess.Popen(self.command(job), cwd=ROOT, env=env,
@@ -116,7 +145,11 @@ class Queue:
             code = self.process.wait()
             with self.ready:
                 if job["status"] == "Running":
-                    job["status"] = "Completed" if code == 0 else "Needs attention"
+                    output = self.root/job["id"]/"output"
+                    completed = ((output/"video/recap.mp4").is_file() if job["mode"]=="folder"
+                                 else any(output.glob("library/*/full-recap.mp4")) and
+                                 set(range(job.get("first",1),job["last"]+1)).issubset(saved_chapters(output)))
+                    job["status"] = "Completed" if code == 0 and completed else "Needs attention"
                 self.current = self.process = None
                 self.save()
 
@@ -154,13 +187,21 @@ class Queue:
             rows = []
             for job in reversed(self.jobs):
                 row = dict(job)
+                route = self.root/job["id"]
+                row["stage"] = progress_snapshot(route/"progress.json")
+                row["parts"] = (sum(1 for _ in route.glob("output/videos/*/*/video/recap.mp4"))
+                                or int((route/"output/video/recap.mp4").is_file()))
+                chapters = saved_chapters(route/"output")
+                manifest = progress_snapshot(route/"output/ingest/manifest.json")
+                row["chapters"] = len(chapters) or len(manifest.get("chapters",[]))
                 log = self.root/job["id"]/"worker.log"
                 if log.is_file():
                     with log.open("rb") as f:
                         f.seek(max(0, log.stat().st_size-3500))
                         row["log"] = f.read().decode("utf8", errors="replace")
-                    if self.gemini:
-                        row["log"] = row["log"].replace(self.gemini, "[redacted]")
+                    for key in (self.gemini,self.nvidia):
+                        if key:
+                            row["log"] = row["log"].replace(key,"[redacted]")
                     progress = re.findall(
                         r"^.*(?:evidence boards|Reconstructed|Reviewed Episode|chapters-\d+-\d+|Assembled|Full video).*",
                         row["log"], flags=re.MULTILINE)
@@ -177,13 +218,16 @@ class Queue:
                 relative = movie.relative_to(ROOT).as_posix()
                 label = next((j["label"] for j in self.jobs if j["id"] in movie.parts), movie.parent.parent.name)
                 library.append({"label": label, "file": relative})
-            return {"jobs": rows, "library": library, "gemini": bool(self.gemini)}
+            return {"jobs":rows,"library":library,"gemini":bool(self.gemini),"nvidia":bool(self.nvidia)}
 
 
 def handler(queue, control):
     static = {"/": ("local.html", "text/html; charset=utf-8"),
               "/local.js": ("local.js", "text/javascript; charset=utf-8"),
-              "/local.css": ("local.css", "text/css; charset=utf-8")}
+              "/local.css": ("local.css", "text/css; charset=utf-8"),
+              "/cloud/": ("index.html", "text/html; charset=utf-8"),
+              "/cloud/dashboard.js": ("dashboard.js", "text/javascript; charset=utf-8"),
+              "/cloud/style.css": ("style.css", "text/css; charset=utf-8")}
 
     class LocalHandler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -199,7 +243,10 @@ def handler(queue, control):
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
+            policy = "default-src 'self'; frame-ancestors 'none'"
+            if self.path.startswith("/cloud/"):
+                policy += "; connect-src 'self' https://*.supabase.co"
+            self.send_header("Content-Security-Policy",policy)
             self.end_headers()
             self.wfile.write(body)
 
@@ -226,12 +273,15 @@ def handler(queue, control):
                     queue.add(data)
                 elif self.path == "/api/control":
                     queue.change(data["id"], data["action"])
-                elif self.path == "/api/voice":
+                elif self.path in {"/api/voice","/api/reading-key"}:
                     key = str(data.get("key", "")).strip()
                     if not re.fullmatch(r"[A-Za-z0-9_-]{20,200}", key):
-                        raise ValueError("Enter a valid Gemini API key.")
+                        raise ValueError("Enter the provider API key.")
                     with queue.ready:
-                        queue.gemini = key
+                        if self.path=="/api/voice":
+                            queue.gemini = key
+                        else:
+                            queue.nvidia = key
                 elif self.path == "/api/open":
                     matches = {item["file"] for item in queue.summary()["library"]}
                     if data["file"] not in matches:
@@ -241,6 +291,18 @@ def handler(queue, control):
                         os.startfile(movie)
                     else:
                         webbrowser.open(movie.as_uri())
+                elif self.path == "/api/hosted-run":
+                    backend = data.get("backend")
+                    if backend not in {"github", "colab"}:
+                        raise ValueError("Choose GitHub or Colab.")
+                    try:
+                        result = subprocess.run(["gh","workflow","run","production.yml","--repo",RUNNER_REPO,
+                                                 "--ref","main","-f",f"backend={backend}"],
+                                                capture_output=True,timeout=20)
+                    except (OSError,subprocess.TimeoutExpired) as exc:
+                        raise ValueError("GitHub CLI was unavailable. Check your local sign-in.") from exc
+                    if result.returncode:
+                        raise ValueError("GitHub did not accept the run. Check your GitHub CLI sign-in.")
                 else:
                     return self.send_error(404)
             except (KeyError, TypeError, ValueError, OSError) as exc:

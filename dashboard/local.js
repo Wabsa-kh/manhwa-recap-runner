@@ -3,6 +3,8 @@ const movies = document.querySelector('#movies');
 const message = document.querySelector('#message');
 let control;
 let signature;
+const stages = {download:'Source',read:'Read pages',write:'Write script',narrate:'Narration',
+                render:'Render',assemble:'Assembly',upload:'Private upload'};
 
 async function update() {
   try {
@@ -12,15 +14,35 @@ async function update() {
     control = state.control;
     document.querySelector('#connection').textContent = 'Local worker ready';
     document.querySelector('#voice-status').textContent = state.gemini ? 'Gemini voice connected for this session.' : 'Add a Gemini key for narrated jobs.';
-    const next = JSON.stringify([state.jobs, state.library]);
+    document.querySelector('#reading-status').textContent = state.nvidia ? 'NVIDIA connected for this session.' : 'Add an NVIDIA key for page reading and writing.';
+    const filter = document.querySelector('#job-filter').value;
+    const next = JSON.stringify([state.jobs,state.library,filter]);
     if (signature === next) return;
     signature = next;
     const expanded = new Set([...jobs.querySelectorAll('details[open]')].map(item => item.dataset.id));
     jobs.replaceChildren();
-    for (const job of state.jobs) {
+    for (const id of ['queued','running']) {
+      document.querySelector('#count-'+id).textContent = state.jobs.filter(j=>j.status.toLowerCase()===id).length;
+    }
+    document.querySelector('#count-chapters').textContent = state.jobs.reduce((total,job)=>total+job.chapters,0);
+    document.querySelector('#count-movies').textContent = state.library.length;
+    for (const job of state.jobs.filter(job=>!filter || job.status===filter)) {
       const row = element('article', '', 'row');
       const details = element('div', '', 'stack');
-      details.append(element('strong', job.label), element('span', `${job.status} · through chapter ${job.last}`, 'meta'));
+      const first = job.first || 1;
+      details.append(element('strong',job.label),element('span',`${job.status} · chapters ${first}–${job.last}`,'meta'));
+      if (job.chapters || job.parts) details.append(element('span',`${job.chapters}/${job.last-first+1} chapters saved · ${job.parts} parts`,'meta'));
+      if (job.stage?.stage) {
+        const timeline = element('div','','stage-list');
+        for (const [id,label] of Object.entries(stages)) {
+          const record = job.stage.stages?.[id];
+          const state = job.status==='Completed' && record ? 'done' : record?.state;
+          const item = element('span',label,`stage ${state || ''}`);
+          if (record?.total && state==='running') item.textContent += ` ${record.current}/${record.total}`;
+          timeline.append(item);
+        }
+        details.append(timeline);
+      }
       if (job.progress) details.append(element('span', job.progress, 'meta'));
       if (job.log) {
         const log = element('details');
@@ -34,7 +56,7 @@ async function update() {
       if (['Paused','Needs attention'].includes(job.status)) row.append(button('Resume', () => send('/api/control', {id:job.id,action:'resume'})));
       jobs.append(row);
     }
-    if (!state.jobs.length) jobs.append(element('p', 'No recaps queued yet.', 'meta'));
+    if (!jobs.children.length) jobs.append(element('p',filter?'No jobs with this status.':'No recaps queued yet.','meta'));
     movies.replaceChildren();
     for (const item of state.library) {
       const row = element('div', '', 'row');
@@ -85,6 +107,20 @@ document.querySelector('#key').addEventListener('submit', async event => {
   const form = event.currentTarget;
   if (await send('/api/voice', Object.fromEntries(new FormData(form)))) form.reset();
 });
+document.querySelector('#reading-key').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  if (await send('/api/reading-key',Object.fromEntries(new FormData(form)))) form.reset();
+});
+document.querySelector('#hosted-run').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const button = event.currentTarget.querySelector('button');
+  button.disabled = true;
+  const ok = await send('/api/hosted-run',Object.fromEntries(new FormData(event.currentTarget)));
+  if (ok) message.textContent = 'GitHub accepted the production run.';
+  button.disabled = false;
+});
+document.querySelector('#job-filter').addEventListener('change',update);
 document.querySelector('[name=mode]').addEventListener('change', event => {
   document.querySelector('[name=source]').placeholder =
     event.target.value === 'folder' ? 'D:\\Comics\\Series' : 'https://weebcentral.com/series/…';

@@ -1,6 +1,14 @@
 name: Publish dashboard
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "dashboard/**"
+      - ".github/workflows/dashboard.yml"
+concurrency:
+  group: manhwa-dashboard
+  cancel-in-progress: false
 permissions:
   contents: read
   pages: write

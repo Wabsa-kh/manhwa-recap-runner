@@ -125,6 +125,7 @@ def _public_id(chapter):
 
 def run_series(config_path, *, plan_only=False, output_override=None):
     from .sources import list_chapters, fetch_selected
+    from .progress import report as progress
     out, budget, workers, max_minutes, jobs = load_config(config_path, output_override)
     remaining = budget
     started = time.monotonic()
@@ -190,6 +191,7 @@ def run_series(config_path, *, plan_only=False, output_override=None):
                 partial = {**row, "indexed": sorted(indexed), "reading": job["reading"],
                            "elapsed_s": current.get("elapsed_s", 0)}
                 save_json(active_file, partial)
+                progress("download", volume=volume)
                 source = fetch_selected(job["source"], download_dir, inputs)
                 args = [sys.executable, "-m", "recap", "run", "--source", str(source), "--out", str(destination),
                         "--chapter-offset", str(inputs[0].ordinal-1), "--reading", job["reading"], "--workers", str(workers),

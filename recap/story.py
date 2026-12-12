@@ -94,7 +94,8 @@ def write_story(client, manifest, observations, out, target, outline, verified, 
             raise ValueError("Previous video belongs to a different series")
     chapter_words = max(12, round(target_words / len(chapters))) if target_words else target*19
     seen = set()
-    for chapter in chapters:
+    from .progress import report as progress
+    for number,chapter in enumerate(chapters):
         # UI text, news chyrons and in-world web forums are often tagged as
         # paratext by the reader. Retain their facts without making them hero shots.
         current = [observations[s["id"]] for s in chapter["scenes"]
@@ -219,6 +220,7 @@ def write_story(client, manifest, observations, out, target, outline, verified, 
             all_beats.append({**b, "chapter": chapter["name"]})
         ledger.extend(reviewed["memory"])
         reports.append({"chapter": chapter["name"], "draft": draft, "reviewed": reviewed})
+        progress("write",current=number+1,total=len(chapters))
         print(f"Reviewed {chapter['name']}: {len(reviewed['beats'])} beats.", flush=True)
     from .narration import finish_voice
     finish_voice(client, all_beats, observations, verified, editor_notes, target_words)

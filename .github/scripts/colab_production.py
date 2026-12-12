@@ -13,6 +13,7 @@ job.mkdir(exist_ok=True)
 secret = Path("/content/manhwa-model.json")
 env = {**os.environ, **json.loads(secret.read_text(encoding="utf-8"))}
 env["RECAP_WARM_VOICE"] = "1"
+env["RECAP_PROGRESS_FILE"] = str(job/"output/.production-progress.json")
 secret.unlink()
 with tarfile.open("/content/manhwa-job.tar") as package:
     package.extractall(job, filter="data")

@@ -4,3 +4,4 @@ pypdfium2>=4.30,<6
 requests>=2.32,<3
 tifffile>=2024.8,<2027
 beautifulsoup4>=4.12,<5
+google-auth>=2.40,<3
