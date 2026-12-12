@@ -1,0 +1,104 @@
+const form = document.querySelector('#connect');
+const status = document.querySelector('#status');
+const production = document.querySelector('#production');
+const logout = document.querySelector('#logout');
+const queue = document.querySelector('#queue');
+let session;
+let loading = false;
+
+async function refresh() {
+  if (!session || loading) return;
+  loading = true;
+  try {
+    const {url, key, token} = session;
+    const response = await fetch(url + '/rest/v1/production_runs?select=run_id,status,backend,chapters,updated_at&order=updated_at.desc&limit=50', {
+      headers: {apikey: key, Authorization: 'Bearer ' + token},
+    });
+    if (!response.ok) throw new Error('Could not read your runs. Check access or sign in again.');
+    const rows = await response.json();
+    const queueResponse = await fetch(url + '/rest/v1/production_queue?select=series_url,last_chapter,status&order=created_at.desc&limit=20', {
+      headers: {apikey: key, Authorization: 'Bearer ' + token},
+    });
+    if (!queueResponse.ok) throw new Error('Could not read the queue.');
+    const queued = document.querySelector('#queued');
+    queued.replaceChildren();
+    for (const job of await queueResponse.json()) {
+      const entry = document.createElement('li');
+      entry.textContent = `${new URL(job.series_url).pathname.split('/').filter(Boolean).at(-1)} · through chapter ${job.last_chapter} · ${job.status}`;
+      queued.append(entry);
+    }
+    const body = document.querySelector('#runs');
+    body.replaceChildren();
+    for (const row of rows) {
+      const line = body.insertRow();
+      for (const field of [row.run_id, row.status, row.backend, row.chapters, new Date(row.updated_at).toLocaleString()]) {
+        line.insertCell().textContent = field;
+      }
+    }
+    status.textContent = rows.length ? '' : 'Your first worker run will appear here.';
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    loading = false;
+  }
+}
+
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  const values = Object.fromEntries(new FormData(form));
+  const button = form.querySelector('button');
+  button.disabled = true;
+  try {
+    const url = new URL(values.url);
+    if (url.protocol !== 'https:' || !/^([a-z0-9-]+)\.supabase\.co$/i.test(url.hostname)
+        || !values.key.startsWith('sb_publishable_')) {
+      throw new Error('Enter a hosted Supabase project URL and its publishable key.');
+    }
+    const response = await fetch(url.origin + '/auth/v1/token?grant_type=password', {
+      method: 'POST',
+      headers: {apikey: values.key, 'Content-Type': 'application/json'},
+      body: JSON.stringify({email: values.email, password: values.password}),
+    });
+    if (!response.ok) throw new Error('Sign-in failed. Check your account details.');
+    session = {url: url.origin, key: values.key, token: (await response.json()).access_token};
+    form.elements.password.value = '';
+    form.hidden = true;
+    logout.hidden = production.hidden = false;
+    await refresh();
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+queue.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!session) return;
+  const values = Object.fromEntries(new FormData(queue));
+  const button = queue.querySelector('button');
+  button.disabled = true;
+  try {
+    const response = await fetch(session.url + '/rest/v1/production_queue', {
+      method: 'POST',
+      headers: {apikey: session.key, Authorization: 'Bearer ' + session.token, 'Content-Type': 'application/json'},
+      body: JSON.stringify({series_url: values.series_url.trim(), last_chapter: Number(values.last_chapter)}),
+    });
+    if (!response.ok) throw new Error('Use a WeebCentral series link and a valid ending chapter.');
+    queue.reset();
+    await refresh();
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+logout.addEventListener('click', () => {
+  session = undefined;
+  form.hidden = false;
+  logout.hidden = production.hidden = true;
+  document.querySelector('#runs').replaceChildren();
+  document.querySelector('#queued').replaceChildren();
+  status.textContent = '';
+});
+document.querySelector('#refresh').addEventListener('click', refresh);

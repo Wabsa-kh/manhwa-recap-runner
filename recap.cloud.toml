@@ -1,0 +1,21 @@
+# Replace this placeholder with your series URL before enabling production.
+links = ["https://example.org/replace-with-your-series"]
+output = "output"
+
+[session]
+max_chapters = 5
+max_minutes = 45
+max_quota_wait_hours = 0.25
+workers = 3
+
+[video]
+wpm = 200
+target_minutes = 10
+words_per_chapter = 230
+max_chapters = 10
+beats_per_chapter = 10
+reading = "native"
+
+[source."https://example.org/replace-with-your-series"]
+local_mirror = "data/cloud-source"
+prefer_local = true

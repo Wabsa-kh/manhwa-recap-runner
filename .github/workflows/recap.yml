@@ -1,0 +1,243 @@
+name: Manhwa recap
+
+on:
+  push:
+    paths:
+      - "recap/**"
+      - "tests/**"
+      - "requirements.txt"
+      - "recap.toml"
+      - ".github/scripts/**"
+      - ".github/workflows/recap.yml"
+  pull_request:
+    paths:
+      - "recap/**"
+      - "tests/**"
+      - "requirements.txt"
+      - "recap.toml"
+      - ".github/scripts/**"
+      - ".github/workflows/recap.yml"
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Source location
+        type: choice
+        options: [config, archive, checkout]
+        default: config
+      previous_run:
+        description: Previous private config run ID to resume (optional)
+        type: string
+        required: false
+      series_subfolder:
+        description: Series folder inside the ZIP or data/ (leave empty for a single series)
+        type: string
+        required: false
+      beats_per_chapter:
+        description: Target story beats per episode
+        type: number
+        default: 5
+      workers:
+        description: Concurrent visual reading requests
+        type: number
+        default: 2
+      download_result:
+        description: Keep the video, project, and review files for download in a private repo
+        type: boolean
+        default: true
+      include_scrolls:
+        description: Also download the chapter reader, working images and lossless chapter strips
+        type: boolean
+        default: false
+      narrate:
+        description: Generate the Charon voice-over with Gemini 3.8 Flash TTS
+        type: boolean
+        default: true
+      finish_series:
+        description: Process successive config sessions in this worker
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.11"
+      - name: Install media tools and Python packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          python -m pip install -r requirements.txt
+      - name: Run offline checks
+        run: |
+          python .github/scripts/test_prepare_source.py
+          python -m unittest discover -s tests
+          python -m recap run --help
+          python -m recap series --help
+
+  render:
+    if: github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    needs: test
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    concurrency:
+      group: recap-model-render
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.11"
+      - name: Install media tools and Python packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          python -m pip install -r requirements.txt
+      - name: Prepare source series
+        if: inputs.source != 'config'
+        id: source
+        env:
+          RECAP_SOURCE_URL: ${{ inputs.source == 'archive' && secrets.RECAP_SOURCE_URL || '' }}
+          SOURCE_MODE: ${{ inputs.source }}
+          SERIES_SUBFOLDER: ${{ inputs.series_subfolder }}
+        run: python .github/scripts/prepare_source.py --mode "$SOURCE_MODE" --subfolder "$SERIES_SUBFOLDER"
+      - name: Read episodes and build the recap
+        if: inputs.source != 'config'
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          GEMINI_API_KEY: ${{ inputs.narrate && secrets.GEMINI_API_KEY || '' }}
+          RECAP_NARRATION: ${{ inputs.narrate && '1' || '0' }}
+          SERIES: ${{ steps.source.outputs.folder }}
+          BEATS: ${{ inputs.beats_per_chapter }}
+          WORKERS: ${{ inputs.workers }}
+        run: |
+          if [[ -z "$NVIDIA_API_KEY" ]]; then
+            echo "Set the NVIDIA_API_KEY Actions secret to run the model stage."
+            exit 1
+          fi
+          if [[ "$RECAP_NARRATION" == "1" && -z "$GEMINI_API_KEY" ]]; then
+            echo "Set GEMINI_API_KEY in Actions secrets for narrated renders."
+            exit 1
+          fi
+          python -m recap run --source "$SERIES" --out "$RUNNER_TEMP/recap-result" --beats-per-chapter "$BEATS" --workers "$WORKERS"
+      - name: Restore the previous series checkpoint
+        if: inputs.source == 'config' && inputs.previous_run != ''
+        env:
+          PREVIOUS: ${{ inputs.previous_run }}
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          [[ "$PREVIOUS" =~ ^[0-9]+$ ]] || { echo "Enter a numeric workflow run ID."; exit 1; }
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREVIOUS")
+          jq -e --arg branch "$DEFAULT_BRANCH" '.event == "workflow_dispatch" and .head_branch == $branch and .path == ".github/workflows/recap.yml"' <<< "$previous" >/dev/null
+          gh run download "$PREVIOUS" --repo "$GITHUB_REPOSITORY" --name "series-checkpoint" --dir "$RUNNER_TEMP/restore"
+          python -m zipfile -e "$RUNNER_TEMP/restore/series-checkpoint.zip" "$RUNNER_TEMP/series"
+      - name: Build the configured series session
+        if: inputs.source == 'config'
+        timeout-minutes: 155
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          GEMINI_API_KEY: ${{ inputs.narrate && secrets.GEMINI_API_KEY || '' }}
+          RECAP_NARRATION: ${{ inputs.narrate && '1' || '0' }}
+          FINISH_SERIES: ${{ inputs.finish_series }}
+          PREVIOUS: ${{ inputs.previous_run }}
+        run: |
+          if [[ "$RECAP_NARRATION" == "1" && -z "$GEMINI_API_KEY" ]]; then
+            echo "Set GEMINI_API_KEY in Actions secrets for narrated renders."
+            exit 1
+          fi
+          args=()
+          if [[ "$FINISH_SERIES" == "true" ]]; then args+=(--until-done); fi
+          if [[ -z "$PREVIOUS" ]]; then args+=(--combine); fi
+          python -m recap series --config recap.toml --out "$RUNNER_TEMP/series" "${args[@]}"
+      - name: Save completed volumes and resumable model responses
+        if: always() && github.event.repository.private && inputs.source == 'config' && inputs.download_result
+        run: |
+          python - <<'PY'
+          import json, os, zipfile
+          from pathlib import Path
+          base = Path(os.environ["RUNNER_TEMP"]) / "series"
+          checkpoint = base / "checkpoint"
+          if checkpoint.is_dir():
+              with zipfile.ZipFile(base.parent/"series-checkpoint.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+                  files = list(checkpoint.rglob("*.json"))
+                  for active in checkpoint.glob("*/active-volume.json"):
+                      volume = json.loads(active.read_text(encoding="utf-8"))["volume"]
+                      files.extend((base/"videos"/active.parent.name/volume/"cache").rglob("*.json"))
+                      files.extend((base/"videos"/active.parent.name/volume/"cache"/"tts").glob("*.wav"))
+                  for file in files:
+                      archive.write(file, file.relative_to(base))
+          PY
+      - name: Store the private series checkpoint
+        if: always() && github.event.repository.private && inputs.source == 'config' && inputs.download_result
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: series-checkpoint
+          path: ${{ runner.temp }}/series-checkpoint.zip
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Save the series session videos and scripts
+        if: always() && github.event.repository.private && inputs.source == 'config' && inputs.download_result
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: series-videos-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/series/last-session.json
+            ${{ runner.temp }}/series/library/
+            ${{ runner.temp }}/series/videos/*/*/video/
+            ${{ runner.temp }}/series/videos/*/*/*.md
+            ${{ runner.temp }}/series/videos/*/*/*.json
+          if-no-files-found: ignore
+          compression-level: 1
+          retention-days: 7
+      - name: Save the optional series chapter readers
+        if: github.event.repository.private && inputs.source == 'config' && inputs.download_result && inputs.include_scrolls
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: series-readers-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/series/videos/*/*/storyboard.html
+            ${{ runner.temp }}/series/videos/*/*/ingest/
+            ${{ runner.temp }}/series/videos/*/*/video/voiceover.csv
+            ${{ runner.temp }}/series/videos/*/*/video/art/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Store the private review package
+        if: github.event.repository.private && inputs.source != 'config' && inputs.download_result
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: recap-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/recap-result/video/
+            ${{ runner.temp }}/recap-result/*.md
+            ${{ runner.temp }}/recap-result/*.txt
+            ${{ runner.temp }}/recap-result/*.json
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 3
+      - name: Store the optional private chapter reader
+        if: github.event.repository.private && inputs.source != 'config' && inputs.download_result && inputs.include_scrolls
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: chapter-reader-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/recap-result/storyboard.html
+            ${{ runner.temp }}/recap-result/ingest/
+            ${{ runner.temp }}/recap-result/video/voiceover.csv
+            ${{ runner.temp }}/recap-result/video/art/
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 3

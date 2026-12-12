@@ -1,0 +1,6 @@
+numpy>=1.26,<3
+Pillow>=10.4,<13
+pypdfium2>=4.30,<6
+requests>=2.32,<3
+tifffile>=2024.8,<2027
+beautifulsoup4>=4.12,<5

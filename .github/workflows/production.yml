@@ -1,0 +1,50 @@
+name: Manhwa production · Drive
+
+on:
+  workflow_dispatch:
+    inputs:
+      backend:
+        description: Worker that makes the videos
+        type: choice
+        options: [github, colab]
+        default: github
+  schedule:
+    - cron: '17 8 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: manhwa-drive-production
+  cancel-in-progress: false
+
+jobs:
+  production:
+    if: inputs.backend != '' || vars.MANHWA_PRODUCTION_ENABLED == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.11'
+      - name: Install worker dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg rclone
+          python -m pip install -r requirements.txt 'faster-whisper==1.2.1'
+      - name: Run production and checkpoint to Drive
+        env:
+          BACKEND: ${{ inputs.backend || vars.MANHWA_BACKEND || 'github' }}
+          RCLONE_CONFIG_CONTENT: ${{ secrets.MANHWA_RCLONE_CONFIG }}
+          DRIVE_REMOTE: ${{ vars.MANHWA_DRIVE_REMOTE || 'manhwa:' }}
+          COLAB_ADC_JSON: ${{ secrets.MANHWA_COLAB_ADC }}
+          SUPABASE_URL: ${{ vars.MANHWA_SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.MANHWA_SUPABASE_SECRET }}
+          SUPABASE_OWNER_ID: ${{ vars.MANHWA_SUPABASE_OWNER_ID }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          RECAP_WARM_VOICE: '1'
+        run: bash .github/scripts/production.sh
