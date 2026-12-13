@@ -1,0 +1,57 @@
+name: Provision Manhwa dashboard login
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  provision:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Create and verify the dashboard account
+        env:
+          SUPABASE_URL: ${{ vars.MANHWA_SUPABASE_URL }}
+          SUPABASE_SECRET: ${{ secrets.MANHWA_SUPABASE_SECRET }}
+          OPERATOR_PASSWORD: ${{ secrets.MANHWA_BOOTSTRAP_PASSWORD }}
+        run: |
+          python - <<'PY'
+          import json, os, re
+          from urllib.error import HTTPError
+          from urllib.request import Request, urlopen
+
+          url = os.environ["SUPABASE_URL"]
+          password = os.environ["OPERATOR_PASSWORD"]
+          key = os.environ["SUPABASE_SECRET"]
+          if not re.fullmatch(r"https://[a-z0-9]+[.]supabase[.]co", url) or len(password) < 24 or not key:
+              raise SystemExit("Missing bootstrap configuration.")
+          credentials = {"email":"manhwa-operator@studio.example", "password":password}
+
+          def call(path, data=None, token=None, profile=None):
+              headers = {"apikey":key,"Content-Type":"application/json"}
+              if token:
+                  headers["Authorization"] = "Bearer "+token
+              if profile:
+                  headers["Accept-Profile"] = profile
+              request = Request(url+path,headers=headers,
+                                data=None if data is None else json.dumps(data).encode())
+              try:
+                  with urlopen(request,timeout=20) as response:
+                      return response.status,json.load(response)
+              except HTTPError as error:
+                  return error.code,{}
+
+          status,session = call("/auth/v1/token?grant_type=password",credentials)
+          if status != 200:
+              status,_ = call("/auth/v1/admin/users",{**credentials,"email_confirm":True})
+              if status not in (200,201):
+                  raise SystemExit(f"Could not create the dashboard identity (HTTP {status}).")
+              status,session = call("/auth/v1/token?grant_type=password",credentials)
+          if status != 200 or not session.get("access_token"):
+              raise SystemExit(f"Operator password sign-in failed (HTTP {status}).")
+          status,_ = call("/rest/v1/production_queue?select=id&limit=1",
+                          token=session["access_token"],profile="manhwa")
+          if status != 200:
+              raise SystemExit(f"Operator queue access failed (HTTP {status}).")
+          print("Operator password sign-in and authenticated Manhwa queue read both passed.")
+          PY
