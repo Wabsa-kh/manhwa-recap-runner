@@ -130,9 +130,10 @@ class Queue:
                 custom += f"editorial_json = {json.dumps(encoded,ensure_ascii=False)}\n"
             low,high = job.get("part_min",minutes),job.get("part_max",minutes)
             part_settings = f"part_min = {low}\npart_max = {high}\n"
+            mode = json.dumps(job.get("release_mode","parts_and_full"))
             config.write_text(f"links = [{link}]\n[session]\nmax_quota_wait_hours = 0\n"
                               f"[video]\nwpm = 200\ntarget_minutes = {minutes}\n"
-                              f"{part_settings}height = {job.get('height',720)}\n"
+                              f"{part_settings}height = {job.get('height',720)}\nrelease_mode = {mode}\n"
                               f"max_chapters = 100\nwords_per_chapter = 230\nbeats_per_chapter = 10\n{custom}"
                               f"[source.{link}]\n{local_adapter}first_chapter = {first}\nlast_chapter = {job['last']}\n",
                               encoding="utf8")

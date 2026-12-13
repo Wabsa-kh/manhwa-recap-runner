@@ -97,7 +97,11 @@ def load_config(path, output_override=None):
         from .presentation import editorial_fields
         editorial = (editorial_fields(json.loads(settings["editorial_json"]))
                      if "editorial_json" in settings else None)
-        jobs.append(dict(closing=closing, editorial=editorial, height=height, low=low, high=high, link=link, id=_series_id(link), source={**options, "url": link},
+        release_mode = settings.get("release_mode") or data.get("release", {}).get("mode") or "parts_and_full"
+        if release_mode not in {"parts_and_full","full_only"}:
+            raise ValueError("Choose a valid release format")
+        jobs.append(dict(closing=closing, editorial=editorial, release_mode=release_mode, height=height,
+                         low=low, high=high, link=link, id=_series_id(link), source={**options, "url": link},
                          first=first, last=last, reading=reading,
                          notes=(path.parent / settings["editor_notes"]).resolve() if settings.get("editor_notes") else None,
                          wpm=_number(settings, "wpm", 230, 80, 350, whole=True),
@@ -218,12 +222,17 @@ def run_series(config_path, *, plan_only=False, output_override=None):
                 args = [sys.executable, "-m", "recap", "run", "--source", str(source), "--out", str(destination),
                         "--chapter-offset", str(inputs[0].ordinal-1), "--reading", job["reading"], "--workers", str(workers),
                         "--beats-per-chapter", str(job["beats"]), "--wpm", str(job["wpm"]), "--target-words", str(words)]
-                args += ["--height", str(height), "--part", "--ending", "final" if last == min(job["last"], catalog[-1].ordinal)
-                         else "next"]
+                final_part = last == min(job["last"],catalog[-1].ordinal)
+                full_only = job["release_mode"] == "full_only"
+                ending = "final" if final_part else ("off" if full_only else "next")
+                args += ["--height",str(height),"--part","--ending",ending]
                 if job["closing"]:
-                    args += ["--closing-message", job["closing"]]
-                if job["editorial"] is not None:
-                    args += ["--editorial-json",json.dumps(job["editorial"],ensure_ascii=False)]
+                    args += ["--closing-message",job["closing"]]
+                editorial = job["editorial"]
+                if editorial is not None:
+                    if full_only and first != job["first"]:
+                        editorial = {**editorial,"intro":"","previous_recap":False}
+                    args += ["--editorial-json",json.dumps(editorial,ensure_ascii=False)]
                 previous = [v for v in state if v["chapters"][-1]["ordinal"] == first-1]
                 if previous:
                     args += ["--previous-video", str(checkpoint / previous[-1]["volume"])]

@@ -30,6 +30,7 @@ class OperatorTests(unittest.TestCase):
             config = tomllib.loads((queue.root/job["id"]/"recap.toml").read_text(encoding="utf-8"))
             self.assertEqual(config["video"]["height"],1080)
             self.assertEqual(config["video"]["part_max"],60)
+            self.assertEqual(config["video"]["release_mode"],"full_only")
             self.assertFalse(json.loads(config["video"]["editorial_json"])["include_cta"])
             queue.queue_hold(True)
             queue.change(job["id"],"pause")
