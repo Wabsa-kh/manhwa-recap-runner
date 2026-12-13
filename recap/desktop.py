@@ -335,14 +335,19 @@ def handler(queue, control):
             self.reply((ASSETS/leaf).read_bytes(), mime=mime)
 
         def do_POST(self):
-            if (not self.allowed_host() or not secrets.compare_digest(
-                    self.headers.get("X-Recap-Control", ""), control)):
+            if not self.allowed_host():
                 return self.send_error(403)
             try:
                 size = int(self.headers.get("Content-Length", "0"))
                 if not 0 < size <= 180000:
                     raise ValueError("Invalid request size.")
-                data = json.loads(self.rfile.read(size))
+                # Drain the bounded body before replying. On Windows, closing a socket
+                # with unread request data can reset the client's connection.
+                self.connection.settimeout(5)
+                body = self.rfile.read(size)
+                if not secrets.compare_digest(self.headers.get("X-Recap-Control",""),control):
+                    return self.send_error(403)
+                data = json.loads(body)
                 if self.path == "/api/queue":
                     queue.add(data)
                 elif self.path == "/api/control":
