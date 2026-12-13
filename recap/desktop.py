@@ -17,7 +17,7 @@ import webbrowser
 from .connections import SLOTS, gh, install, readiness, setting
 from .credentials import get_key, save_key
 from .jobs import _job_lock
-from .presentation import ending_line
+from .operator import catalog_end, details as project_details, release_fields, runs, usage
 from .nim import save_json
 from .progress import read as progress_snapshot
 
@@ -45,6 +45,8 @@ class Queue:
         self.ledger = self.root/"queue.json"
         self.jobs = json.loads(self.ledger.read_text(encoding="utf8")) if self.ledger.exists() else []
         self.ready = threading.Condition()
+        self.preferences_path = self.root/"preferences.json"
+        self.preferences = progress_snapshot(self.preferences_path)
         self.process = None
         self.current = None
         self.closing = False
@@ -72,27 +74,26 @@ class Queue:
             source = str(Path(source).expanduser().resolve())
         else:
             raise ValueError("Enter a local chapter folder that exists on this PC.")
-        first,last = int(data.get("first",1)),int(data.get("last",5))
-        minutes = float(data.get("minutes",10))
-        if not 1 <= first <= last <= 10000 or not 1<=minutes<=120:
-            raise ValueError("Choose an ordered chapter range and a target of 1 to 120 minutes.")
+        first = int(data.get("first",1))
+        last = int(data.get("last") or 10000)
+        if mode == "folder" and not data.get("last"):
+            from .ingest import _sources
+            last = len(_sources(Path(source)))
+        fields = release_fields(data, int(float(data.get("minutes",10))))
+        if not 1 <= first <= last <= 10000:
+            raise ValueError("Choose a valid chapter range.")
         narrated = bool(data.get("narrate"))
-        closing = str(data.get("closing") or "").strip()
-        if len(closing) > 600:
-            raise ValueError("Use at most 600 characters for the closing message.")
-        if closing:
-            ending_line("final", closing)
         with self.ready:
             if narrated and not self.gemini:
                 raise ValueError("Add the Gemini key in Audio settings, or clear Generate narration.")
             if any(j["source"] == source and j["last"] == last and j.get("first",1)==first
-                   and j.get("minutes",10)==minutes and j["narrate"] == narrated
+                   and j["narrate"] == narrated and not j.get("archived")
                    and j["status"] != "Completed" for j in self.jobs):
                 raise ValueError("That recap is already in the queue. Use Resume to continue it.")
             job = {"id": uuid.uuid4().hex, "source": source, "mode": mode,
                    "label": str(data.get("title") or "").strip()[:150] or
                    (source_label if mode == "link" else Path(source).name),
-                   "first":first, "last":last, "minutes":minutes, "narrate":narrated, "closing":closing, "status":"Queued"}
+                   "first":first, "last":last, "narrate":narrated, **fields, "height":1080, "status":"Queued"}
             self.jobs.append(job)
             self.save()
             self.ready.notify_all()
@@ -104,35 +105,49 @@ class Queue:
         first = job.get("first",1)
         minutes = job.get("minutes",10)
         closing = job.get("closing")
-        if job["mode"] == "link":
-            link = json.dumps(job["source"])
+        if job["mode"] == "folder" and "height" not in job:
+            # Existing standalone jobs must keep their original output path and voice cache.
+            args = ["run","--source",job["source"],"--out",str(folder/"output"),"--wpm","200",
+                    "--height","720","--target-words",str(round(minutes*200)),
+                    "--chapters",*map(str,range(first,job["last"]+1))]
+            if closing:
+                args += ["--closing-message",closing]
+        else:
+            source = job["source"]
+            local_adapter = ""
+            if job["mode"] == "folder":
+                from .ingest import _sources
+                if job["last"] > len(_sources(Path(source))):
+                    raise ValueError("The local folder does not contain the full selected chapter range.")
+                local_adapter = f'adapter = "local"\npath = {json.dumps(source,ensure_ascii=False)}\n'
+                source = Path(source).as_uri()
+            link = json.dumps(source,ensure_ascii=False)
             config = folder/"recap.toml"
-            custom = f"closing_message = {json.dumps(closing, ensure_ascii=False)}\n" if closing else ""
+            custom = f"closing_message = {json.dumps(closing,ensure_ascii=False)}\n" if closing else ""
+            editorial = job.get("editorial")
+            if editorial is not None:
+                encoded = json.dumps(editorial, ensure_ascii=False)
+                custom += f"editorial_json = {json.dumps(encoded,ensure_ascii=False)}\n"
+            low,high = job.get("part_min",minutes),job.get("part_max",minutes)
+            part_settings = f"part_min = {low}\npart_max = {high}\n"
             config.write_text(f"links = [{link}]\n[session]\nmax_quota_wait_hours = 0\n"
                               f"[video]\nwpm = 200\ntarget_minutes = {minutes}\n"
+                              f"{part_settings}height = {job.get('height',720)}\n"
                               f"max_chapters = 100\nwords_per_chapter = 230\nbeats_per_chapter = 10\n{custom}"
-                              f"[source.{link}]\nfirst_chapter = {first}\nlast_chapter = {job['last']}\n",
+                              f"[source.{link}]\n{local_adapter}first_chapter = {first}\nlast_chapter = {job['last']}\n",
                               encoding="utf8")
-            args = ["series", "--config", str(config), "--out", str(folder/"output"),
-                    "--until-done", "--combine"]
-        else:
-            from .ingest import _sources
-            last = job["last"]
-            if last>len(_sources(Path(job["source"]))):
-                raise ValueError("The local folder does not contain the full selected chapter range.")
-            args = ["run", "--source", job["source"], "--out", str(folder/"output"), "--wpm", "200",
-                    "--target-words",str(round(minutes*200)),"--chapters",*map(str,range(first,last+1))]
-        if closing and job["mode"] == "folder":
-            args += ["--closing-message", closing]
+            args = ["series","--config",str(config),"--out",str(folder/"output"),"--until-done","--combine"]
         return cli + args + (["--narrate"] if job["narrate"] else [])
 
     def work(self):
         while True:
             with self.ready:
-                self.ready.wait_for(lambda: self.closing or any(j["status"] == "Queued" for j in self.jobs))
+                self.ready.wait_for(lambda: self.closing or (
+                    not self.preferences.get("paused") and any(
+                        j["status"] == "Queued" and not j.get("archived") for j in self.jobs)))
                 if self.closing:
                     return
-                job = next(j for j in self.jobs if j["status"] == "Queued")
+                job = next(j for j in self.jobs if j["status"] == "Queued" and not j.get("archived"))
                 job["status"] = "Running"
                 self.current = job
                 self.save()
@@ -161,9 +176,12 @@ class Queue:
             with self.ready:
                 if job["status"] == "Running":
                     output = self.root/job["id"]/"output"
-                    completed = ((output/"video/recap.mp4").is_file() if job["mode"]=="folder"
-                                 else any(output.glob("library/*/full-recap.mp4")) and
-                                 set(range(job.get("first",1),job["last"]+1)).issubset(saved_chapters(output)))
+                    last = job["last"]
+                    if last == 10000:
+                        last = catalog_end(output) or last
+                    orders = set(range(job.get("first",1),last+1))
+                    completed = (output/"video/recap.mp4").is_file() or (
+                        any(output.glob("library/*/full-recap.mp4")) and orders.issubset(saved_chapters(output)))
                     job["status"] = "Completed" if code == 0 and completed else "Needs attention"
                 self.current = self.process = None
                 self.save()
@@ -179,16 +197,44 @@ class Queue:
             except ProcessLookupError:
                 pass
 
+    def queue_hold(self, paused):
+        with self.ready:
+            self.preferences["paused"] = bool(paused)
+            save_json(self.preferences_path,self.preferences)
+            self.ready.notify_all()
+
+    def project(self, job_id):
+        with self.ready:
+            job = next((j for j in self.jobs if j["id"] == job_id), None)
+            if not job:
+                raise ValueError("The project no longer exists.")
+            return dict(job)
+
+    def settings(self, data):
+        with self.ready:
+            job = next((j for j in self.jobs if j["id"] == data["id"]), None)
+            if not job or job["status"] in {"Running","Completed"}:
+                raise ValueError("Pause the active project before editing its settings.")
+            title = str(data.get("title") or "").strip()
+            if not 1 <= len(title) <= 150:
+                raise ValueError("Enter a display name.")
+            job.update(release_fields(data), label=title)
+            self.save()
+
     def change(self, job_id, action):
         with self.ready:
             job = next((j for j in self.jobs if j["id"] == job_id), None)
             if not job:
                 raise ValueError("The queue item no longer exists.")
-            if action == "pause" and job["status"] in {"Running", "Queued"}:
+            if action == "archive" and job["status"] in {"Paused","Needs attention","Completed"}:
+                job["archived"] = True
+            elif action == "restore" and job.get("archived"):
+                job["archived"] = False
+            elif action == "pause" and job["status"] in {"Running", "Queued"} and not job.get("archived"):
                 job["status"] = "Paused"
                 if job is self.current:
                     self.stop()
-            elif action == "resume" and job["status"] in {"Paused", "Needs attention"}:
+            elif action == "resume" and job["status"] in {"Paused", "Needs attention"} and not job.get("archived"):
                 if job["narrate"] and not self.gemini:
                     raise ValueError("Add the Gemini key before resuming this narrated job.")
                 job["status"] = "Queued"
@@ -207,6 +253,8 @@ class Queue:
                 row["parts"] = (sum(1 for _ in route.glob("output/videos/*/*/video/recap.mp4"))
                                 or int((route/"output/video/recap.mp4").is_file()))
                 chapters = saved_chapters(route/"output")
+                if job["last"] == 10000:
+                    row["catalog_end"] = catalog_end(route/"output")
                 manifest = progress_snapshot(route/"output/ingest/manifest.json")
                 row["chapters"] = len(chapters) or (
                     len(manifest.get("chapters", [])) if row["parts"] else 0)
@@ -241,8 +289,10 @@ class Queue:
                     continue
                 relative = movie.relative_to(ROOT).as_posix()
                 label = next((j["label"] for j in self.jobs if j["id"] in movie.parts), movie.parent.parent.name)
-                library.append({"label": label, "file": relative})
-            return {"jobs":rows,"library":library,"gemini":bool(self.gemini),"nvidia":bool(self.nvidia)}
+                project = next((j["id"] for j in self.jobs if j["id"] in movie.parts), None)
+                library.append({"label": label, "file": relative, "project":project})
+            return {"jobs": rows, "library": library, "gemini": bool(self.gemini),
+                    "nvidia": bool(self.nvidia), "paused": bool(self.preferences.get("paused"))}
 
 
 def handler(queue, control):
@@ -268,7 +318,7 @@ def handler(queue, control):
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             policy = "default-src 'self'; frame-ancestors 'none'"
-            if self.path.startswith("/cloud/"):
+            if self.path.startswith("/cloud/") or self.path == "/":
                 policy += "; connect-src 'self' https://*.supabase.co"
             self.send_header("Content-Security-Policy",policy)
             self.end_headers()
@@ -297,6 +347,21 @@ def handler(queue, control):
                     queue.add(data)
                 elif self.path == "/api/control":
                     queue.change(data["id"], data["action"])
+                elif self.path == "/api/project":
+                    job = queue.project(data["id"])
+                    found = project_details(queue.root/job["id"]/"output", job)
+                    for part in found["parts"]:
+                        path = Path(part["file"]).resolve()
+                        part["file"] = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else ""
+                    return self.reply(found)
+                elif self.path == "/api/project-settings":
+                    queue.settings(data)
+                elif self.path == "/api/queue-hold":
+                    queue.queue_hold(data["paused"])
+                elif self.path == "/api/runs":
+                    return self.reply(runs())
+                elif self.path == "/api/usage":
+                    return self.reply(usage(queue.root))
                 elif self.path in {"/api/voice","/api/reading-key"}:
                     key = str(data.get("key", "")).strip()
                     if not re.fullmatch(r"[A-Za-z0-9_-]{20,200}", key):
@@ -328,9 +393,15 @@ def handler(queue, control):
                     subprocess.Popen(command,cwd=ROOT,creationflags=subprocess.CREATE_NEW_CONSOLE)
                 elif self.path == "/api/open":
                     matches = {item["file"] for item in queue.summary()["library"]}
+                    if data.get("project"):
+                        job = queue.project(data["project"])
+                        found = project_details(queue.root/job["id"]/"output",job)
+                        matches.update(Path(p["file"]).relative_to(ROOT).as_posix() for p in found["parts"])
                     if data["file"] not in matches:
                         raise ValueError("Video is outside the local library.")
-                    movie = ROOT/data["file"]
+                    movie = (ROOT/data["file"]).resolve()
+                    if not movie.is_relative_to(ROOT/"runs"):
+                        raise ValueError("Video is outside the local library.")
                     if os.name == "nt":
                         os.startfile(movie)
                     else:

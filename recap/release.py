@@ -133,12 +133,12 @@ def main():
             if not re.fullmatch(r"chapters-\d+-\d+",volume):
                 raise ValueError("The verified assembly contains an invalid part.")
             item = args.output/"videos"/series/volume/"video/recap.mp4"
-            ending = item.with_name("ending.mp4")
-            if ending.is_file():
+            intro, ending = (item.with_name(name) for name in ("intro.mp4","ending.mp4"))
+            if intro.is_file() or ending.is_file():
                 from .library import join
                 packaged = item.with_name("with-ending.mp4")
                 if not packaged.is_file():
-                    join([item, ending], packaged)
+                    join([path for path in (intro,item,ending) if path.is_file()], packaged)
                     target = args.remote.rstrip("/") + "/" + packaged.parent.relative_to(args.output).as_posix()
                     subprocess.run(["rclone","copyto",str(packaged),target+"/"+packaged.name],
                                    check=True,capture_output=True)

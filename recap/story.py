@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from .continuity import visible_cast
+from .continuity import carry_threads, chapter_boundary, visible_cast
 from .nim import ULTRA, save_json
 from .pacing import word_count
 
@@ -92,6 +92,8 @@ def write_story(client, manifest, observations, out, target, outline, verified, 
         carry = json.loads(state_path.read_text(encoding="utf-8"))
         if carry.get("series") != manifest["title"]:
             raise ValueError("Previous video belongs to a different series")
+    pending_threads = carry.get("open_threads", [])
+    boundary = carry.get("boundary", {})
     chapter_words = max(12, round(target_words / len(chapters))) if target_words else target*19
     seen = set()
     from .progress import report as progress
@@ -128,8 +130,9 @@ def write_story(client, manifest, observations, out, target, outline, verified, 
                      "picture_key": scene_info[x["id"]].get("picture_key", x["id"]),
                      "full_width_check": x["id"] in checked, "uncertain": x["uncertain"]}
                     for x in current if x["id"] in selected]
-        context = {"chapter": chapter["name"], "confirmed_prior": ledger,
-                   "earlier_video_context": carry,
+        context = {"chapter": chapter["name"], "confirmed_prior": ledger[-32:],
+                   "earlier_video_context": {k:v for k,v in carry.items() if k in ("confirmed","cast","last_lines")},
+                   "previous_boundary":boundary,"open_threads":pending_threads,
                    "previous_narration": [b["line"] for b in all_beats[-3:]], "cast": visible,
                    "provisional_arc": arc, "editor_checked_facts": notes,
                    "current_evidence": evidence}
@@ -155,6 +158,12 @@ def write_story(client, manifest, observations, out, target, outline, verified, 
             "Use a natural time phrase such as One day only if it fits the source. Let the final "
             "confirmed consequence land before stopping. When the scene changes, make who, where "
             "and when intelligible. "
+            "Carry an interrupted action into the opening only when the source actually continues it. "
+            "If the story jumps ahead, establish the new time and place. If a later scene shows what "
+            "happened earlier, mark the flashback there, in the comic's reveal order. Do not connect "
+            "a setup and an outcome without evidence. Keep previews out of the main timeline. "
+            "Record only explicit unresolved setups in open_threads. Resolve an earlier thread only "
+            "when the actual outcome is shown in this chapter, with current scene references. "
             "Bridge the last spoken thought; do not reintroduce the same exam or person at chapter "
             "boundaries. Save personal names until the reader reaches their introduction. Use a "
             "role or the printed moniker until then. Prefer concise sentences, contractions, vivid "
@@ -197,7 +206,8 @@ def write_story(client, manifest, observations, out, target, outline, verified, 
             "relationships, time jumps, locations, material mysteries in memory with scene references. "
             'Output JSON only: {"beats":[{"id":"current art scene ID","refs":["all supporting IDs including id"],'
             '"line":"voice-over sentence","cutaway":null,"panels":[],"reveal_at":0.45,"transition":"auto","motion":"hold","background":"paper or blur","layout":"auto or vertical","picture_note":"what the picture communicates"}],"memory":[{"fact":"confirmed fact or explicitly open question",'
-            '"refs":["current chapter IDs"]}]}. Ordered picture IDs are mandatory.'
+            '"refs":["current chapter IDs"]}],"open_threads":[{"id":"current scene ID","question":"unresolved setup","refs":["current scene ID"]}],'
+            '"resolved_threads":[{"id":"prior thread ID","refs":["current scene ID"]}]}. Ordered picture IDs are mandatory.'
         )
 
         def check(data):
@@ -205,6 +215,24 @@ def write_story(client, manifest, observations, out, target, outline, verified, 
             keys = [scene_info[b["id"]].get("picture_key", b["id"]) for b in data["beats"]]
             if len(keys) != len(set(keys)):
                 raise ValueError("Use different picture_key values for each beat in the chapter")
+            for field, permitted in (("open_threads",allowed & selected),
+                                     ("resolved_threads",{item["id"] for item in pending_threads})):
+                threads = data.get(field,[])
+                if not isinstance(threads,list) or len(threads)>8:
+                    raise ValueError("Return up to eight cited continuity changes per chapter.")
+                used_ids = set()
+                for item in threads:
+                    if not isinstance(item,dict) or item.get("id") not in permitted or item["id"] in used_ids:
+                        raise ValueError("Use a distinct supplied ID for each continuity change.")
+                    used_ids.add(item["id"])
+                    refs = item.get("refs",[])
+                    if not isinstance(refs,list) or not refs or any(ref not in allowed & selected for ref in refs):
+                        raise ValueError("Every continuity change needs evidence from the current chapter.")
+                    if field=="open_threads" and (
+                        item["id"] not in refs or not isinstance(item.get("question"),str)
+                        or not 1 <= len(item["question"]) <= 240
+                    ):
+                        raise ValueError("Record a short unresolved setup with its opening scene ID.")
 
         draft = client.ask("draft", ULTRA, [{"role": "system", "content": instructions},
                            {"role": "user", "content": packed(context)}], check, tokens=3500)
@@ -215,7 +243,8 @@ def write_story(client, manifest, observations, out, target, outline, verified, 
                 if not isinstance(data.get(k), list) or not all(isinstance(x, str) for x in data[k]):
                     raise ValueError(f"{k} must be an array of strings")
 
-        cited = {r for b in [*draft["beats"], *draft["memory"]] for r in b["refs"]}
+        cited = {r for b in [*draft["beats"], *draft["memory"], *draft.get("open_threads", []),
+                             *draft.get("resolved_threads", [])] for r in b["refs"]}
         review_input = {**context, "draft": draft, "current_evidence":
                         [e for e in evidence if e["id"] in cited | anchor]}
         from .review import review_chapter
@@ -224,6 +253,9 @@ def write_story(client, manifest, observations, out, target, outline, verified, 
         for b in reviewed["beats"]:
             all_beats.append({**b, "chapter": chapter["name"]})
         ledger.extend(reviewed["memory"])
+        pending_threads = carry_threads(pending_threads,reviewed.get("open_threads",[]),
+                                        [item["id"] for item in reviewed.get("resolved_threads",[])])
+        boundary = chapter_boundary(reviewed["beats"],observations)
         reports.append({"chapter": chapter["name"], "draft": draft, "reviewed": reviewed})
         progress("write",current=number+1,total=len(chapters))
         print(f"Reviewed {chapter['name']}: {len(reviewed['beats'])} beats.", flush=True)
@@ -236,10 +268,12 @@ def write_story(client, manifest, observations, out, target, outline, verified, 
     save_json(out / "story.json", story)
     save_json(out / "continuity.json", ledger)
     save_json(out / "edit-review.json", reports)
+    boundary["line"] = all_beats[-1]["line"]
     names = list(dict.fromkeys([*carry.get("cast", []), *(p["canonical"] for p in outline["cast"])]))
     save_json(out / "series-state.json", {
         "series": story["title"], "cast": names[-60:],
         "confirmed": [*carry.get("confirmed", []), *(f["fact"] for f in ledger)][-32:],
+        "open_threads":pending_threads,"boundary":boundary,
         "last_lines": [b["line"] for b in all_beats[-3:]],
     })
     write_readthrough(out, story, observations)

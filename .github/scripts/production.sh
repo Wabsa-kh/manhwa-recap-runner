@@ -174,17 +174,23 @@ with (prod/"recap.toml").open("rb") as file:
 source = config["source"][config["links"][0]]
 first,last = source.get("first_chapter",1),source["last_chapter"]
 ordinals = set()
+if last == 10000:
+    from recap.operator import catalog_end
+    last = catalog_end(prod/"output") or last
 for ledger in (prod/"output/checkpoint").glob("*/volumes.json"):
     for row in json.loads(ledger.read_text(encoding="utf-8")):
         ordinals.update(chapter["ordinal"] for chapter in row["chapters"])
-if not set(range(first,last+1)).issubset(ordinals):
+if last < first or not set(range(first,last+1)).issubset(ordinals):
     print("The available source did not reach the ending chapter in the queue.")
     sys.exit(75)
 PY
 fi
 if [[ "$status" == 0 && "${MANHWA_YOUTUBE_ENABLED:-0}" == 1 ]]; then
     release_options=()
-    if [[ "${MANHWA_UPLOAD_PARTS:-0}" == 1 ]]; then release_options+=(--include-parts); fi
+    release_mode=$(python -c 'import sys,tomllib; print(tomllib.load(open(sys.argv[1],"rb")).get("release",{}).get("mode",""))' "$prod/recap.toml")
+    if [[ "$release_mode" == parts_and_full || ( -z "$release_mode" && "${MANHWA_UPLOAD_PARTS:-0}" == 1 ) ]]; then
+        release_options+=(--include-parts)
+    fi
     python -m recap.release --output "$prod/output" --remote "$state/output" \
         "${release_options[@]}" \
         --title "Manhwa recap | $(

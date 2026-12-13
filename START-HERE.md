@@ -1,16 +1,16 @@
 # Make a recap
 
-Double-click **Open Manhwa Dashboard.cmd**. Choose **WeebCentral series** or **Local chapter folder**, enter the chapter range and a target duration, then queue the recap. The queue survives a restart and supports pause, resume, stage progress, worker logs and playback.
+Double-click **Open Manhwa Dashboard.cmd**. The sidebar matches Manga Studio: **Overview** for active workers, **Library** for projects and chapter progress, **Activity** for queue controls and logs, and **Usage** for accounts and model receipts. Choose **Add manhwa**, paste a WeebCentral URL or pick a local folder, and set the part duration and release format. Leave the last chapter blank to process the whole available catalog.
 
 Add an NVIDIA key for reading and writing and a Gemini key for narration under **Local connections**. Use **Remember on this PC** to keep them in Windows Credential Manager. The local and hosted connection settings are separate.
 
 For unattended production, use **Hosted production** and follow [Cloud setup](CLOUD-SETUP.md). Queue the series in the hosted dashboard. After a verified first run, enable the daily worker. Local jobs need this PC. Hosted jobs run in GitHub or Colab with checkpoints saved on encrypted Drive.
 
-The target duration is an estimate. The planner groups whole chapters based on observed script density and renders against actual Charon audio. The optional closing message is spoken over the last image separately from the story. Full compilations use one sign-off. **Download chapters only** in hosted production gathers sources independently of the AI models.
+New projects render at 1080p. A resumed project's existing output resolution is preserved so its parts can be joined. The target duration is an estimate. The planner groups whole chapters based on observed script density and renders against actual Charon audio. The intro, previous-part recap, outro, subscribe message, and credits are optional additions. Full compilations use the first intro and final sign-off, with a continuous story between them. **Download chapters only** in hosted production gathers sources independently of the AI models.
 
 ### Story and picture choices
 
-The reader preserves a chapter as one vertical strip and checks names, speakers and turning points against original-width artwork. The writer starts with a clear situation and a change. A simple opening like “One day” works when the source supports it. Give major turns more room, move quickly through connective action, and close on the last confirmed event. The subscribe message is a separate video element.
+The reader preserves a chapter as one vertical strip and checks names, speakers and turning points against original-width artwork. The writer starts with a clear situation and a change. A simple opening like “One day” works when the source supports it. Give major turns more room, move quickly through connective action, and close on the last confirmed event. A cited continuity handoff carries interrupted events and confirmed outcomes across parts, so a later flashback can reveal the missing event at the original point in the story. The subscribe message is a separate video element.
 
 The edit starts with a steady hold. The motion engine chooses transitions sparingly, with a normal cut for close action, a dissolve for a real change of scene, and a downward move when following a tall panel. Use the beat’s transition field for direct control. The presets live in recap/transitions.py.
 

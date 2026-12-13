@@ -28,6 +28,16 @@ def join(clips, destination):
         (scratch/"joined.mp4").replace(destination)
 
 
+def package_standalone(directory):
+    clips = [directory/name for name in ("intro.mp4","recap.mp4","ending.mp4")
+             if (directory/name).is_file()]
+    destination = directory/"with-ending.mp4"
+    if len(clips)>1:
+        join(clips,destination)
+    else:
+        destination.unlink(missing_ok=True)
+
+
 def assemble(config, override=None):
     root, _, _, _, jobs = load_config(config, override)
     outputs = []
@@ -65,6 +75,10 @@ def assemble(config, override=None):
         complete = selected == full_range
         if rows[-1].get("catalog_end") == selected[-1]:
             complete |= selected == full_range[:len(selected)]
+        intro = parts[0].with_name("intro.mp4")
+        if intro.is_file():
+            parts.insert(0,intro)
+            signature.append(("opening",intro.stat().st_size,intro.stat().st_mtime_ns))
         if ending.is_file() and complete:
             parts.append(ending)
             signature.append(("closing", ending.stat().st_size, ending.stat().st_mtime_ns))

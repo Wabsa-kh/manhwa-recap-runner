@@ -41,10 +41,20 @@ def main():
             if job.get("closing_message"):
                 closing = json.dumps(job["closing_message"], ensure_ascii=False)
                 template = template.replace("[video]", "[video]\nclosing_message = "+closing, 1)
+            if job.get("part_min") and job.get("part_max"):
+                template = template.replace("[video]", "[video]\npart_min = "+str(int(job["part_min"]))
+                                            +"\npart_max = "+str(int(job["part_max"])),1)
+            if job.get("editorial") is not None:
+                encoded = json.dumps(job["editorial"],ensure_ascii=False)
+                template = template.replace("[video]","[video]\neditorial_json = "+json.dumps(encoded,ensure_ascii=False),1)
+            if job.get("video_height") == 1080:
+                template = template.replace("[video]", "[video]\nheight = 1080",1)
+            release_mode = job.get("release_mode") or ""
             title = json.dumps(job.get("title") or "Full story",ensure_ascii=False)
             Path(sys.argv[2]).write_text(template + f"\nfirst_chapter = {int(job['first_chapter'])}\n"
                                          f"last_chapter = {int(job['last_chapter'])}\n"
-                                         f"\n[release]\ntitle = {title}\n", encoding="utf8")
+                                         f"\n[release]\ntitle = {title}\n"
+                                         f"mode = {json.dumps(release_mode)}\n", encoding="utf8")
             if job.get("storage_remote"):
                 Path(sys.argv[2]).with_name("storage-remote").write_text(job["storage_remote"],encoding="ascii")
             print(job["id"])
@@ -70,6 +80,18 @@ def main():
 
     progress = read(os.getenv("RECAP_PROGRESS_FILE",""))
     outputs = []
+    if root:
+        from recap.operator import catalog_end, details
+        config = (root.parent/"recap.toml")
+        if config.is_file() and queue_id:
+            import tomllib
+            with config.open("rb") as f:
+                cfg=tomllib.load(f)
+            bounds=cfg["source"][cfg["links"][0]]
+            receipt = details(root, {"first":bounds.get("first_chapter",1), "last":bounds["last_chapter"],"mode":"link"})
+            rows = [row for row in receipt["chapters"] if row.get("download")]
+            progress["counts"] = {"download":len(rows),"catalog_end":catalog_end(root)}
+            progress["chapter_receipts"] = rows[-200:]
     if root and status!="heartbeat":
         for movie in sorted(root.glob("library/*/full-recap.mp4")):
             if (movie.parent/"assembly.json").is_file():

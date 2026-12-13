@@ -296,3 +296,21 @@ def build_outline(client, manifest, observations, out, workers):
                "chronology": sorted(timeline.values(), key=lambda row: ranks[row["through_id"]])}
     save_json(Path(out) / "outline.json", outline)
     return outline
+
+def carry_threads(previous, opened, resolved):
+    """Carry unresolved setups by their source refs, never by a guessed outcome."""
+    pending = {item["id"]:item for item in previous if isinstance(item,dict) and "id" in item}
+    for ref in resolved:
+        pending.pop(ref,None)
+    for item in opened:
+        pending[item["id"]] = item
+    return list(pending.values())[-24:]
+
+
+def chapter_boundary(beats, observations):
+    """Keep the last narration and what its final source actually establishes."""
+    beat = beats[-1]
+    ids = [ref for ref in dict.fromkeys([beat["id"], *beat["refs"]]) if ref in observations]
+    return {"line":beat["line"], "scene":beat["id"], "evidence":[
+        {"id":ref,"cue":observations[ref].get("cue","")[:240]} for ref in ids[:4]
+    ]}

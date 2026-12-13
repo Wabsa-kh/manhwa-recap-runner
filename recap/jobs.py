@@ -86,11 +86,22 @@ def load_config(path, output_override=None):
             if not isinstance(closing, str):
                 raise ValueError("closing_message must be text")
             ending_line("final", closing)
-        jobs.append(dict(closing=closing, link=link, id=_series_id(link), source={**options, "url": link},
+        target = _number(settings, "target_minutes", 2.5, .1, 120)
+        low = _number(settings, "part_min", target, .1, 120)
+        high = _number(settings, "part_max", target, low, 120)
+        if "part_min" in settings or "part_max" in settings:
+            target = (low+high)/2
+        height = _number(settings, "height", 720, 720, 1080, whole=True)
+        if height not in (720,1080):
+            raise ValueError("Height must be 720 or 1080")
+        from .presentation import editorial_fields
+        editorial = (editorial_fields(json.loads(settings["editorial_json"]))
+                     if "editorial_json" in settings else None)
+        jobs.append(dict(closing=closing, editorial=editorial, height=height, low=low, high=high, link=link, id=_series_id(link), source={**options, "url": link},
                          first=first, last=last, reading=reading,
                          notes=(path.parent / settings["editor_notes"]).resolve() if settings.get("editor_notes") else None,
                          wpm=_number(settings, "wpm", 230, 80, 350, whole=True),
-                         minutes=_number(settings, "target_minutes", 2.5, .1, 120),
+                         minutes=target,
                          density=_number(settings, "words_per_chapter", 110, 20, 2000),
                          limit=_number(settings, "max_chapters", 5, 1, 100, whole=True),
                          beats=_number(settings, "beats_per_chapter", 6, 1, 15, whole=True)))
@@ -141,13 +152,17 @@ def run_series(config_path, *, plan_only=False, output_override=None):
             checkpoint = out / "checkpoint" / job["id"]
             state_file = checkpoint / "volumes.json"
             state = _read(state_file, [])
+            # Existing volumes pin the stream format for the rest of this project.
+            height = state[0].get("height",720) if state else job["height"]
             download_dir = out / "sources" / job["id"]
             catalog = list_chapters(job["source"], download_dir)
+            if catalog and not plan_only:
+                save_json(download_dir/"catalog-status.json",{"last_chapter":catalog[-1].ordinal})
             pending = _pending(catalog, state, job["first"], job["last"])
             # Keep the first user-specified density and then learn from actual scripts.
             recent = state[-3:]
-            density = (sum(v["words"] for v in recent) / sum(len(v["chapters"]) for v in recent)
-                       if recent else job["density"])
+            density = (sum(v.get("voice_seconds", v["words"]*60/job["wpm"])*job["wpm"]/60 for v in recent)
+                       / sum(len(v["chapters"]) for v in recent) if recent else job["density"])
             target = round(job["minutes"] * job["wpm"])
             size = max(1, min(job["limit"], round(target / max(1, density))))
             groups = list(_groups(pending, size))
@@ -203,10 +218,12 @@ def run_series(config_path, *, plan_only=False, output_override=None):
                 args = [sys.executable, "-m", "recap", "run", "--source", str(source), "--out", str(destination),
                         "--chapter-offset", str(inputs[0].ordinal-1), "--reading", job["reading"], "--workers", str(workers),
                         "--beats-per-chapter", str(job["beats"]), "--wpm", str(job["wpm"]), "--target-words", str(words)]
-                args += ["--part", "--ending", "final" if last == min(job["last"], catalog[-1].ordinal)
+                args += ["--height", str(height), "--part", "--ending", "final" if last == min(job["last"], catalog[-1].ordinal)
                          else "next"]
                 if job["closing"]:
                     args += ["--closing-message", job["closing"]]
+                if job["editorial"] is not None:
+                    args += ["--editorial-json",json.dumps(job["editorial"],ensure_ascii=False)]
                 previous = [v for v in state if v["chapters"][-1]["ordinal"] == first-1]
                 if previous:
                     args += ["--previous-video", str(checkpoint / previous[-1]["volume"])]
@@ -241,6 +258,8 @@ def run_series(config_path, *, plan_only=False, output_override=None):
                 row.update(words=count, estimated_voice_seconds=round(count*60/job["wpm"], 1),
                            status="completed", catalog_end=catalog[-1].ordinal, elapsed_s=round(partial["elapsed_s"]+time.monotonic()-start, 1),
                            github_run=os.getenv("GITHUB_RUN_ID"))
+                if runtime := _read(destination/"video/render-timing.json", {}).get("story_seconds"):
+                    row["voice_seconds"] = runtime
                 state = sorted([*state, row], key=lambda v: v["chapters"][0]["ordinal"])
                 save_json(state_file, state)
                 active_file.unlink(missing_ok=True)
@@ -278,6 +297,8 @@ def prefetch(config_path, output_override=None):
             mark = directory/"downloaded.json"
             completed = _read(mark, {})
             catalog = list_chapters(job["source"], directory)
+            if catalog:
+                save_json(directory/"catalog-status.json",{"last_chapter":catalog[-1].ordinal})
             selected = [c for c in catalog if job["first"] <= c.ordinal <= job["last"]]
             for chapter in selected:
                 if str(chapter.ordinal) in completed:

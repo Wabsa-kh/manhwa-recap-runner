@@ -10,14 +10,16 @@ import subprocess
 import tempfile
 import wave
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
+from .nim import save_json
 from .pictures import prepare_pictures
 from .pacing import seconds_for_line, word_count
-from .presentation import ending_line
+from .presentation import release_messages
 from .transitions import select as select_transition
 
 
@@ -130,7 +132,8 @@ def _illustrated(panel):
             and (colored > .075 or nonbinary > .46) and gray.std() > 16)
 
 
-def _compose(regions, previous_panel=None, *, background="paper", layout="auto"):
+def _compose(regions, previous_panel=None, *, background="paper", layout="auto", size=None):
+    width, height = size or (WIDTH, HEIGHT)
     main = regions[0][2]
     aspect = main.width / main.height
     companion = None
@@ -149,7 +152,7 @@ def _compose(regions, previous_panel=None, *, background="paper", layout="auto")
     if layout == "vertical":
         companion = None
 
-    canvas = Image.new("RGB", (WIDTH, HEIGHT), "#f7f5f0")
+    canvas = Image.new("RGB", (width, height), "#f7f5f0")
     if background == "blur":
         # Blur at low resolution so manga lettering disappears into the matte.
         wash = ImageOps.fit(main, (320,180)).filter(ImageFilter.GaussianBlur(12))
@@ -167,17 +170,17 @@ def _compose(regions, previous_panel=None, *, background="paper", layout="auto")
     if companion:
         ratios = [panel.width/panel.height for panel in companion]
         gutter = 18
-        h = min(HEIGHT*.91, (WIDTH*.93-gutter)/sum(ratios))
+        h = min(height*.91, (width*.93-gutter)/sum(ratios))
         widths = [max(1, round(h*r)) for r in ratios]
-        x = (WIDTH-sum(widths)-gutter)/2
+        x = (width-sum(widths)-gutter)/2
         for panel, w in zip(companion, widths):
-            place(panel, x, (HEIGHT-h)/2, w, h)
+            place(panel, x, (height-h)/2, w, h)
             x += w + gutter
     else:
         # Leave the panel edges inside the camera move, keeping even tightly
         # lettered art readable throughout the shot.
         inset = (.035 if layout == "vertical" else .045) if _illustrated(main) else .075
-        place(main, WIDTH*inset, HEIGHT*inset, WIDTH*(1-2*inset), HEIGHT*(1-2*inset))
+        place(main, width*inset, height*inset, width*(1-2*inset), height*(1-2*inset))
     used_previous = bool(companion and previous_panel is not None and companion[0] is previous_panel)
     return canvas, used_previous
 
@@ -199,7 +202,8 @@ def _motion(shot):
     }.get(mode, ((1.0, 1.0), .5, (.5, .5)))
 
 
-def _encode(shot, path, directory, incoming=None):
+def _encode(shot, path, directory, incoming=None, previous=None):
+    width, height = shot.get("size", (WIDTH, HEIGHT))
     (start, end), x, (top, bottom) = _motion(shot)
     frames = shot["frames"]
     progress = f"on/{max(1, frames-1)}"
@@ -207,10 +211,10 @@ def _encode(shot, path, directory, incoming=None):
     zoom = f"{start}+({end}-{start})*{ease}"
     static = start == end == 1
     effects = ["fps=24"] if static else [
-        f"format=yuv444p,scale={WIDTH*3}:{HEIGHT*3}:flags=bicubic,"
+        f"format=yuv444p,scale={width*3}:{height*3}:flags=bicubic,"
         f"zoompan=z='{zoom}':x='(iw-iw/zoom)*{x}':"
         f"y='(ih-ih/zoom)*({top}+({bottom}-{top})*{ease})':"
-        f"d={frames}:s={WIDTH}x{HEIGHT}:fps={FPS}"
+        f"d={frames}:s={width}x{height}:fps={FPS}"
     ]
     tilt = shot.get("tilt", 0)
     if tilt:
@@ -230,7 +234,7 @@ def _encode(shot, path, directory, incoming=None):
     filters = ["-vf", ",".join(effects)]
     if incoming:
         name, duration = incoming
-        source += ["-loop", 1, "-framerate", FPS, "-i", directory/"previous.png"]
+        source += ["-loop", 1, "-framerate", FPS, "-i", previous or directory/"previous.png"]
         graph = (f"[0:v]{','.join(effects)},trim=end_frame={frames},settb=1/{FPS},setpts=N,format=yuv444p[next];"
                  f"[1:v]trim=end_frame={frames},settb=1/{FPS},setpts=N,format=yuv444p[prev];"
                  f"[prev][next]xfade=transition={name}:duration={duration/FPS:.8f}:offset=0,format=yuv420p")
@@ -245,10 +249,11 @@ def _prop(node, key, value):
 
 
 def _shotcut(shots, dest, title, narrated=False):
+    width, height = shots[0].get("size", (WIDTH, HEIGHT))
     total = sum(s["frames"] for s in shots)
     root = ET.Element("mlt", {"LC_NUMERIC": "C", "producer": "main_bin",
                               "title": "Shotcut project", "version": "7.0.0"})
-    ET.SubElement(root, "profile", description="720p24", width=str(WIDTH), height=str(HEIGHT),
+    ET.SubElement(root, "profile", description=f"{height}p24", width=str(width), height=str(height),
                   progressive="1", sample_aspect_num="1", sample_aspect_den="1",
                   display_aspect_num="16", display_aspect_den="9", frame_rate_num=str(FPS),
                   frame_rate_den="1", colorspace="709")
@@ -278,8 +283,8 @@ def _shotcut(shots, dest, title, narrated=False):
         zooms, x, ys = _motion(shot)
         rects = []
         for frame, zoom, y in zip([0, end_frame], zooms, ys):
-            w, h = round(WIDTH*zoom), round(HEIGHT*zoom)
-            rects.append(f"{frame}={round((WIDTH-w)*x)} {round((HEIGHT-h)*y)} {w} {h} 1")
+            w, h = round(width*zoom), round(height*zoom)
+            rects.append(f"{frame}={round((width-w)*x)} {round((height-h)*y)} {w} {h} 1")
         _prop(animated, "transition.rect", ";".join(rects))
     binlist = ET.SubElement(root, "playlist", id="main_bin")
     _prop(binlist, "xml_retain", 1)
@@ -409,34 +414,36 @@ def _beat_pictures(beat, total_frames, sources, ordinal, ingest_dir, kinds):
     return sorted(pictures, key=lambda picture: ordinal[picture[0]["id"]])
 
 
-def _ending(staging, plate, line, wpm, narrator):
+def _ending(staging, plate, line, wpm, narrator, *, name="ending", subscribe=True):
     picture = Image.open(staging/plate).convert("RGB")
+    canvas_width, canvas_height = picture.size
     picture = Image.blend(picture, Image.new("RGB", picture.size, "#1e2927"), .22)
-    draw = ImageDraw.Draw(picture)
-    font = _font(35)
-    label = "Subscribe for more recaps"
-    width = int(draw.textlength(label, font=font)) + 56
-    left, bottom = (WIDTH-width)//2, HEIGHT-40
-    draw.rounded_rectangle((left, bottom-66, left+width, bottom), radius=22, fill="#1e2927")
-    draw.text((WIDTH//2, bottom-33), label, font=font, fill="#fffdf4", anchor="mm")
-    picture.save(staging/"ending.jpg", quality=95, subsampling=0)
+    if subscribe:
+        draw = ImageDraw.Draw(picture)
+        font = _font(35)
+        label = "Subscribe for more recaps"
+        width = int(draw.textlength(label, font=font)) + 56
+        left, bottom = (canvas_width-width)//2, canvas_height-40
+        draw.rounded_rectangle((left, bottom-66, left+width, bottom), radius=22, fill="#1e2927")
+        draw.text((canvas_width//2, bottom-33), label, font=font, fill="#fffdf4", anchor="mm")
+    picture.save(staging/(name+".jpg"), quality=95, subsampling=0)
     inputs, audio = [], []
     seconds = max(7, seconds_for_line(line, wpm) + 1.6)
     if narrator:
         from .tts import RATE
         samples = narrator.speak(line)
         seconds = len(samples)/2/RATE + 1.6
-        (staging/"ending.pcm").write_bytes(bytes(RATE) + samples)
-        inputs = ["-f", "s16le", "-ar", RATE, "-ac", 1, "-i", staging/"ending.pcm"]
+        (staging/(name+".pcm")).write_bytes(bytes(RATE) + samples)
+        inputs = ["-f", "s16le", "-ar", RATE, "-ac", 1, "-i", staging/(name+".pcm")]
         audio = ["-map", "1:a:0", "-af",
                  f"loudnorm=I=-16:TP=-1.5:LRA=10,aresample={RATE},apad", "-ac", 1, "-c:a", "aac", "-b:a", "96k"]
     frames = math.ceil(seconds * FPS)
-    _run(["-loop", 1, "-framerate", FPS, "-i", staging/"ending.jpg", *inputs, "-map", "0:v:0",
+    _run(["-loop", 1, "-framerate", FPS, "-i", staging/(name+".jpg"), *inputs, "-map", "0:v:0",
           *audio, "-vf", f"fade=out:s={frames-18}:n=17:color=0x1e2927,format=yuv420p",
           "-frames:v", frames, "-t", frames/FPS, "-c:v", "libx264", "-threads", 2,
           "-preset", "veryfast", "-crf", 17, "-color_primaries", "bt709", "-colorspace", "bt709",
-          "-color_trc", "bt709", "-movflags", "+faststart", staging/"ending.mp4"])
-    (staging/"ending.txt").write_text(line+"\n", encoding="utf-8")
+          "-color_trc", "bt709", "-movflags", "+faststart", staging/(name+".mp4")])
+    (staging/(name+".txt")).write_text(line+"\n", encoding="utf-8")
 
 
 def render(manifest, ingest_dir, story, output, *, narrated=False):
@@ -453,6 +460,7 @@ def render(manifest, ingest_dir, story, output, *, narrated=False):
     if ids != sorted(ids, key=ordinal.__getitem__):
         raise ValueError("Story beats must follow chapter and scene order")
     title = str(manifest.get("title") or "Manhwa recap")
+    width, height = (1920,1080) if story.get("height") == 1080 else (WIDTH,HEIGHT)
     with tempfile.TemporaryDirectory(dir=output, prefix=".recap-render-") as tmp:
         staging = Path(tmp)
         (staging/"art").mkdir()
@@ -525,13 +533,13 @@ def render(manifest, ingest_dir, story, output, *, narrated=False):
                 first = pictures[part-1][1][0][2] if part else None
                 background = beat.get("background", "paper")
                 layout = beat.get("layout", "auto")
-                plate, retained = _compose(regions, first, background=background, layout=layout)
+                plate, retained = _compose(regions, first, background=background, layout=layout, size=(width,height))
                 if part == 0 and beat.get("orientation"):
                     label = str(beat["orientation"])
                     font = _font(24)
                     draw = ImageDraw.Draw(plate)
-                    x, y = 26, HEIGHT-52
-                    right = min(WIDTH-20, x+int(draw.textlength(label, font=font))+24)
+                    x, y = 26, height-52
+                    right = min(width-20, x+int(draw.textlength(label, font=font))+24)
                     draw.rectangle((x,y,right,y+32), fill="#f7f5f0", outline="#c2b9aa")
                     draw.text((x+12,y+2),label,fill="#242222",font=font)
                 i = len(shots)
@@ -561,7 +569,7 @@ def render(manifest, ingest_dir, story, output, *, narrated=False):
                 if motion == "scroll" and (retained or main.height <= main.width * 1.2):
                     motion = "hold"
                 shot = {"id":picture_id, "index":i, "chapter":chapter["name"], "line":line,
-                        "frames":nframes, "start":cursor, "plate":plate_path, "pictured":pictured,
+                        "frames":nframes, "start":cursor, "plate":plate_path, "pictured":pictured, "size":(width,height),
                         "motion":motion,
                         "starts_beat":part == 0, "sources":list(dict.fromkeys(media))}
                 if part == 0 and beat.get("orientation"):
@@ -580,20 +588,36 @@ def render(manifest, ingest_dir, story, output, *, narrated=False):
                 shots.append(shot)
                 cursor += nframes
         (staging/"motion").mkdir()
-        for i,shot in enumerate(shots):
-            progress("render",current=i,total=len(shots))
-            path = staging/f"clip-{i:04}.mp4"
-            incoming = shot.get("incoming")
-            if incoming and incoming[0]:
-                _run(["-sseof", "-0.13", "-i", staging/f"clip-{i-1:04}.mp4",
-                      "-update", 1, staging/"previous.png"])
-                _encode(shot, path, staging, incoming)
-            else:
-                _encode(shot, path, staging)
-            if (incoming and incoming[0]) or any(shot.get(name) for name in ("tilt", "paper_in", "paper_out")):
-                clip = f"motion/{Path(shot['plate']).stem}.mp4"
-                shutil.copyfile(path, staging/clip)
-                shot["motion_clip"] = clip
+        groups = []
+        for shot in shots:
+            if not groups or not (shot.get("incoming") or (None,))[0]:
+                groups.append([])
+            groups[-1].append(shot)
+
+        def encode_group(group):
+            for shot in group:
+                i = shot["index"]
+                path = staging/f"clip-{i:04}.mp4"
+                incoming = shot.get("incoming")
+                if incoming and incoming[0]:
+                    tail = staging/f"previous-{i:04}.png"
+                    _run(["-sseof","-0.13","-i",staging/f"clip-{i-1:04}.mp4","-update",1,tail])
+                    _encode(shot,path,staging,incoming,previous=tail)
+                else:
+                    _encode(shot,path,staging)
+                if (incoming and incoming[0]) or any(shot.get(name) for name in ("tilt","paper_in","paper_out")):
+                    clip = f"motion/{Path(shot['plate']).stem}.mp4"
+                    shutil.copyfile(path,staging/clip)
+                    shot["motion_clip"] = clip
+            return len(group)
+
+        count = 0
+        workers = min(4,max(1,(os.cpu_count() or 2)//2))
+        progress("render",current=0,total=len(shots))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for future in as_completed(pool.submit(encode_group,group) for group in groups):
+                count += future.result()
+                progress("render",current=count,total=len(shots))
         # Supplying exact source durations avoids cumulative millisecond rounding
         # at clip boundaries in the concat demuxer.
         concat = staging/"clips.txt"
@@ -616,9 +640,11 @@ def render(manifest, ingest_dir, story, output, *, narrated=False):
             mux = ["-i", staging/"narration.wav", "-map","1:a:0","-c:a","aac","-b:a","96k"]
         _run(["-f","concat","-safe","1","-i",concat, *mux, "-map","0:v:0","-c:v","copy",
               "-movflags","+faststart",staging/"recap.mp4"])
-        outro = ending_line(story.get("ending", "off"), story.get("closing_message"))
+        intro,outro,subscribe = release_messages(story)
+        if intro:
+            _ending(staging,shots[0]["plate"],intro,story.get("wpm",200),narrator,name="intro",subscribe=False)
         if outro:
-            _ending(staging, shots[-1]["plate"], outro, story.get("wpm", 200), narrator)
+            _ending(staging,shots[-1]["plate"],outro,story.get("wpm",200),narrator,subscribe=subscribe)
         _shotcut(shots, staging/"recap.mlt", title, narrated)
         _contact_sheet(staging/"recap.mp4", shots, staging/"contact-sheet.jpg", title)
         _credits(shots, manifest, staging/"media-credits.txt")
@@ -637,12 +663,12 @@ def render(manifest, ingest_dir, story, output, *, narrated=False):
             page.replace(output/page.name)
         for name in ("recap.mp4","recap.mlt","contact-sheet.jpg","voiceover.csv","media-credits.txt"):
             (staging/name).replace(output/name)
-        if outro:
-            for name in ("ending.mp4", "ending.txt"):
+        for name in ("intro.mp4","intro.txt","ending.mp4","ending.txt"):
+            if (staging/name).is_file():
                 (staging/name).replace(output/name)
-        else:
-            for name in ("ending.mp4", "ending.txt"):
+            else:
                 (output/name).unlink(missing_ok=True)
         if narrated:
             (staging/"narration.wav").replace(output/"narration.wav")
+    save_json(output/"render-timing.json", {"story_seconds":cursor/FPS,"frames":cursor,"height":height})
     return output/"recap.mp4"
