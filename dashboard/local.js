@@ -427,6 +427,15 @@ submit('hosted-run',async(form,data)=>{
 },'run-message');
 $('show-hosted-login').onclick = () => { $('login-message').textContent=''; $('hosted-login').showModal(); };
 $('logout-hosted').onclick = () => { session=null;hosted=[];if(view==='project'&&!currentProject())showView('library');refresh(true); };
+async function connectedHosted(identity) {
+  session = identity;
+  $('hosted-login').close();
+  await refresh(true);
+  await refreshHosted();
+}
+$('saved-hosted-signin').onclick = () => perform(async () => {
+  await connectedHosted(await request('/api/saved-hosted-signin'));
+}, 'login-message');
 submit('hosted-identity',async(form,data)=>{
   const url = new URL(data.url.trim());
   if (url.protocol!=='https:' || !/^[a-z0-9-]+\.supabase\.co$/i.test(url.hostname) || !data.key.startsWith('sb_publishable_'))
@@ -434,11 +443,9 @@ submit('hosted-identity',async(form,data)=>{
   const response = await fetch(url.origin+'/auth/v1/token?grant_type=password',{method:'POST',
     headers:{apikey:data.key,'Content-Type':'application/json'},body:JSON.stringify({email:data.email,password:data.password})});
   if (!response.ok) throw new Error('Supabase sign-in failed.');
-  session = {url:url.origin,key:data.key,token:(await response.json()).access_token};
+  const identity = {url:url.origin,key:data.key,token:(await response.json()).access_token};
   form.reset();
-  $('hosted-login').close();
-  await refresh(true);
-  await refreshHosted();
+  await connectedHosted(identity);
 },'login-message');
 
 for (const [id,path] of [['key','voice'],['reading-key','reading-key']]) submit(id,async(form,data)=>{

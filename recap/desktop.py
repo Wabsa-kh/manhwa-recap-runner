@@ -14,6 +14,8 @@ from urllib.parse import urlsplit
 import uuid
 import webbrowser
 
+import requests
+
 from .connections import SLOTS, gh, install, readiness, setting
 from .credentials import get_key, save_key
 from .jobs import _job_lock
@@ -25,6 +27,28 @@ from .progress import read as progress_snapshot
 ROOT = Path(__file__).resolve().parent.parent
 ASSETS = ROOT / "dashboard"
 VOICE_TARGET = "ManhwaRecap/Gemini"
+HOSTED_OPERATOR_TARGET = "ManhwaRecap/HostedOperatorPassword"
+
+
+def saved_hosted_signin():
+    config = progress_snapshot(ROOT/".private"/"hosted-operator.json")
+    url = config.get("url","")
+    publishable = config.get("publishable_key","")
+    email = config.get("email","")
+    if not (re.fullmatch(r"https://[a-z0-9]+[.]supabase[.]co",url)
+            and re.fullmatch(r"sb_publishable_[A-Za-z0-9_-]+",publishable) and email):
+        raise ValueError("There is no saved Manhwa dashboard login on this PC.")
+    password = get_key(HOSTED_OPERATOR_TARGET,"MANHWA_HOSTED_OPERATOR_PASSWORD")
+    if not password:
+        raise ValueError("There is no saved operator password on this PC.")
+    try:
+        response = requests.post(url+"/auth/v1/token?grant_type=password", headers={"apikey":publishable},
+                                 json={"email":email,"password":password},timeout=15,allow_redirects=False)
+        if response.ok and (access := response.json().get("access_token")):
+            return {"url":url,"key":publishable,"token":access}
+    except (requests.RequestException,ValueError) as exc:
+        raise ValueError("The saved Manhwa login could not reach Supabase.") from exc
+    raise ValueError("Supabase rejected the saved Manhwa login.")
 
 
 def saved_chapters(output):
@@ -384,6 +408,8 @@ def handler(queue, control):
                             queue.nvidia = key
                 elif self.path == "/api/cloud-status":
                     return self.reply(readiness())
+                elif self.path == "/api/saved-hosted-signin":
+                    return self.reply(saved_hosted_signin())
                 elif self.path == "/api/cloud-secret":
                     install(data["kind"],data["content"],data.get("slot","primary"))
                 elif self.path == "/api/cloud-settings":
