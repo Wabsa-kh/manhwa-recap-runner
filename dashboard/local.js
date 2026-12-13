@@ -87,7 +87,7 @@ async function request(path, data={}) {
 }
 async function remote(path, data, method='GET', active=session) {
   if (!active) throw new Error('Connect the hosted queue in Usage first.');
-  const headers = {apikey:active.key,Authorization:'Bearer '+active.token,'Content-Type':'application/json'};
+  const headers = {apikey:active.key,Authorization:'Bearer '+active.token,'Content-Type':'application/json','Accept-Profile':'manhwa','Content-Profile':'manhwa'};
   if (path==='/rest/v1/production_queue' && method==='POST') headers.Prefer='return=minimal';
   const response = await fetch(active.url+path,{method,headers,body:data===undefined?undefined:JSON.stringify(data)});
   if (response.status === 401) throw new Error('Your Supabase session expired. Sign in again from Usage.');

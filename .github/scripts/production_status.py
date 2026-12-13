@@ -22,7 +22,9 @@ def main():
     if root:
         for ledger in root.glob("checkpoint/*/volumes.json"):
             chapters += sum(len(row["chapters"]) for row in json.loads(ledger.read_text(encoding="utf8")))
-    headers = {"apikey": secret}
+    headers = {"apikey":secret,"Accept-Profile":"manhwa","Content-Profile":"manhwa"}
+    if secret.startswith("eyJ"):
+        headers["Authorization"] = "Bearer " + secret
     run_id = f"{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
     if status == "claim":
         args = {"owner":owner, "worker":run_id}
@@ -109,7 +111,7 @@ def main():
     if status!="heartbeat":
         body["outputs"] = outputs
     response = requests.post(url+"/rest/v1/production_runs", headers={
-        "apikey": secret, "Prefer": "resolution=merge-duplicates,return=minimal",
+        **headers, "Prefer": "resolution=merge-duplicates,return=minimal",
     },json=body,timeout=15)
     if not response.ok:
         print(f"Dashboard update returned HTTP {response.status_code}.", file=sys.stderr)

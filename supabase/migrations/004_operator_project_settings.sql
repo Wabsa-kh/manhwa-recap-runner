@@ -1,4 +1,4 @@
-alter table public.production_queue
+alter table manhwa.production_queue
   add column if not exists part_min integer check (part_min between 1 and 120),
   add column if not exists part_max integer check (part_max between part_min and 120),
   add column if not exists release_mode text check (release_mode in ('parts_and_full','full_only')),
@@ -6,13 +6,13 @@ alter table public.production_queue
   add column if not exists editorial jsonb
     check (jsonb_typeof(editorial) = 'object' and length(editorial::text) <= 3200);
 
-grant insert (part_min,part_max,release_mode,video_height,editorial) on public.production_queue to authenticated;
+grant insert (part_min,part_max,release_mode,video_height,editorial) on manhwa.production_queue to authenticated;
 
-create or replace function public.edit_production_project(
+create or replace function manhwa.edit_production_project(
   job uuid, label text, minimum integer, maximum integer, mode text, closing text,messages jsonb)
-returns boolean language sql security definer set search_path = pg_catalog, public as $$
+returns boolean language sql security definer set search_path = pg_catalog, manhwa as $$
   with changed as (
-    update public.production_queue
+    update manhwa.production_queue
     set title=label, part_min=minimum, part_max=maximum,
         target_minutes=round((minimum+maximum)/2.0), release_mode=mode, closing_message=closing, editorial=messages
     where id=job and owner_id=(select auth.uid()) and status in ('queued','paused')
@@ -22,5 +22,5 @@ returns boolean language sql security definer set search_path = pg_catalog, publ
     returning id
   ) select exists (select 1 from changed);
 $$;
-revoke all on function public.edit_production_project(uuid,text,integer,integer,text,text,jsonb) from public,anon;
-grant execute on function public.edit_production_project(uuid,text,integer,integer,text,text,jsonb) to authenticated;
+revoke all on function manhwa.edit_production_project(uuid,text,integer,integer,text,text,jsonb) from public,anon;
+grant execute on function manhwa.edit_production_project(uuid,text,integer,integer,text,text,jsonb) to authenticated;

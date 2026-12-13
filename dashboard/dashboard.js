@@ -14,7 +14,7 @@ async function hold(job, button) {
   try {
     const response = await fetch(session.url+'/rest/v1/rpc/set_production_hold',{
       method:'POST',headers:{apikey:session.key,Authorization:'Bearer '+session.token,
-                            'Content-Type':'application/json'},
+                            'Content-Type':'application/json','Content-Profile':'manhwa'},
       body:JSON.stringify({job:job.id,held:!job.operator_hold}),
     });
     if (!response.ok || await response.json()!==true) throw new Error('This job could not be updated.');
@@ -32,12 +32,12 @@ async function refresh() {
   try {
     const {url, key, token} = session;
     const response = await fetch(url + '/rest/v1/production_runs?select=run_id,status,backend,chapters,updated_at,progress,outputs&order=updated_at.desc&limit=25', {
-      headers: {apikey: key, Authorization: 'Bearer ' + token},
+      headers: {apikey: key, Authorization: 'Bearer ' + token, 'Accept-Profile':'manhwa'},
     });
     if (!response.ok) throw new Error('Could not read your runs. Check access or sign in again.');
     const rows = await response.json();
     const queueResponse = await fetch(url + '/rest/v1/production_queue?select=id,title,series_url,first_chapter,last_chapter,status,operator_hold&order=created_at.desc&limit=20', {
-      headers: {apikey: key, Authorization: 'Bearer ' + token},
+      headers: {apikey: key, Authorization: 'Bearer ' + token, 'Accept-Profile':'manhwa'},
     });
     if (!queueResponse.ok) throw new Error('Could not read the queue.');
     const queued = document.querySelector('#queued');
@@ -128,7 +128,7 @@ queue.addEventListener('submit', async event => {
   try {
     const response = await fetch(session.url + '/rest/v1/production_queue', {
       method: 'POST',
-      headers: {apikey: session.key, Authorization: 'Bearer ' + session.token, 'Content-Type': 'application/json'},
+      headers: {apikey: session.key, Authorization: 'Bearer ' + session.token, 'Content-Type': 'application/json', 'Content-Profile':'manhwa'},
       body: JSON.stringify({series_url: values.series_url.trim(), title:values.title.trim() || null,
                             first_chapter:Number(values.first_chapter), target_minutes:Number(values.target_minutes),
                             ...((values.closing_message || "").trim() ? {closing_message:(values.closing_message || "").trim()} : {}),
