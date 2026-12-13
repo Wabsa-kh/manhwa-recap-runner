@@ -35,3 +35,7 @@ Set `MANHWA_CLEAN_AFTER_UPLOAD=1` to move generated reading, ingest, and downloa
 The worker releases its Colab session and removes its temporary working directory after the job. Final videos and active checkpoint data stay on Drive. The Manga Explainer uses additional release receipts and asset ownership records before reclaiming render caches. This version keeps those caches until the new account completes the restore test and there is a verified release copy. Inspect existing storage with `rclone lsf --recursive manhwa:manhwa-production`. Production status is summarized in Supabase. Drive holds the resumable state.
 
 [Google Colab CLI authentication](https://github.com/googlecolab/google-colab-cli/blob/main/docs/04_automation_and_utility.md) · [rclone encrypted remotes](https://rclone.org/crypt/) · [Supabase row-level security](https://supabase.com/docs/guides/database/postgres/row-level-security)
+
+## Shared database activity
+
+The Shared Supabase health workflow checks the Manhwa queue and run tables three times daily. It also checks that Manga Studio’s old trial schema remains outside the Data API. This sends real status queries without creating dummy work. Manga Studio’s live queue and daily workflow use their existing encrypted Drive checkpoint. Supabase can still pause low-activity free projects, so a successful check establishes availability at that time.
