@@ -23,7 +23,12 @@ class SeriesJobTest(unittest.TestCase):
 
             def fetch(options, cache, selected):
                 fetched.append([c.ordinal for c in selected])
-                return root / "src"
+                view = root/"src"
+                for c in selected:
+                    chapter = view/f"{c.ordinal:05d} - {c.name}"
+                    chapter.mkdir(parents=True, exist_ok=True)
+                    (chapter/"001.png").touch()
+                return view
 
             def execute(args, check):
                 calls.append(args)

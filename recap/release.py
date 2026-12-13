@@ -133,6 +133,18 @@ def main():
             if not re.fullmatch(r"chapters-\d+-\d+",volume):
                 raise ValueError("The verified assembly contains an invalid part.")
             item = args.output/"videos"/series/volume/"video/recap.mp4"
+            ending = item.with_name("ending.mp4")
+            if ending.is_file():
+                from .library import join
+                packaged = item.with_name("with-ending.mp4")
+                if not packaged.is_file():
+                    join([item, ending], packaged)
+                    target = args.remote.rstrip("/") + "/" + packaged.parent.relative_to(args.output).as_posix()
+                    subprocess.run(["rclone","copyto",str(packaged),target+"/"+packaged.name],
+                                   check=True,capture_output=True)
+                    subprocess.run(["rclone","cryptcheck",str(packaged.parent),target,
+                                    "--one-way","--include","/"+packaged.name],check=True,capture_output=True)
+                item = packaged
             _,first,last = volume.split("-")
             release_items.append((item,f"{series}-{volume}",f"{args.title} | Part {index}",
                                   f"Manhwa recap covering chapters {int(first)} to {int(last)}."))

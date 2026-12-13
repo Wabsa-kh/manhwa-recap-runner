@@ -17,6 +17,8 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from .pictures import prepare_pictures
 from .pacing import seconds_for_line, word_count
+from .presentation import ending_line
+from .transitions import select as select_transition
 
 
 WIDTH, HEIGHT, FPS = 1280, 720, 24
@@ -197,7 +199,7 @@ def _motion(shot):
     }.get(mode, ((1.0, 1.0), .5, (.5, .5)))
 
 
-def _encode(shot, path, directory):
+def _encode(shot, path, directory, incoming=None):
     (start, end), x, (top, bottom) = _motion(shot)
     frames = shot["frames"]
     progress = f"on/{max(1, frames-1)}"
@@ -224,7 +226,16 @@ def _encode(shot, path, directory):
             effects.append(f"fade=t={direction}:s={offset}:n={count}:color=0xf7f5f0")
     effects.append("format=yuv420p")
     inputs = ["-loop", 1, "-framerate", FPS] if static else []
-    _run([*inputs, "-i", directory / shot["plate"], "-vf", ",".join(effects), "-frames:v", frames,
+    source = [*inputs, "-i", directory / shot["plate"]]
+    filters = ["-vf", ",".join(effects)]
+    if incoming:
+        name, duration = incoming
+        source += ["-loop", 1, "-framerate", FPS, "-i", directory/"previous.png"]
+        graph = (f"[0:v]{','.join(effects)},trim=end_frame={frames},settb=1/{FPS},setpts=N,format=yuv444p[next];"
+                 f"[1:v]trim=end_frame={frames},settb=1/{FPS},setpts=N,format=yuv444p[prev];"
+                 f"[prev][next]xfade=transition={name}:duration={duration/FPS:.8f}:offset=0,format=yuv420p")
+        filters = ["-filter_complex_threads", 1, "-filter_complex", graph]
+    _run([*source, *filters, "-frames:v", frames,
           "-an", "-c:v", "libx264", "-threads", 2, "-preset", "veryfast", "-crf", 17,
           "-color_primaries", "bt709", "-colorspace", "bt709", "-color_trc", "bt709", path])
 
@@ -398,6 +409,36 @@ def _beat_pictures(beat, total_frames, sources, ordinal, ingest_dir, kinds):
     return sorted(pictures, key=lambda picture: ordinal[picture[0]["id"]])
 
 
+def _ending(staging, plate, line, wpm, narrator):
+    picture = Image.open(staging/plate).convert("RGB")
+    picture = Image.blend(picture, Image.new("RGB", picture.size, "#1e2927"), .22)
+    draw = ImageDraw.Draw(picture)
+    font = _font(35)
+    label = "Subscribe for more recaps"
+    width = int(draw.textlength(label, font=font)) + 56
+    left, bottom = (WIDTH-width)//2, HEIGHT-40
+    draw.rounded_rectangle((left, bottom-66, left+width, bottom), radius=22, fill="#1e2927")
+    draw.text((WIDTH//2, bottom-33), label, font=font, fill="#fffdf4", anchor="mm")
+    picture.save(staging/"ending.jpg", quality=95, subsampling=0)
+    inputs, audio = [], []
+    seconds = max(7, seconds_for_line(line, wpm) + 1.6)
+    if narrator:
+        from .tts import RATE
+        samples = narrator.speak(line)
+        seconds = len(samples)/2/RATE + 1.6
+        (staging/"ending.pcm").write_bytes(bytes(RATE) + samples)
+        inputs = ["-f", "s16le", "-ar", RATE, "-ac", 1, "-i", staging/"ending.pcm"]
+        audio = ["-map", "1:a:0", "-af",
+                 f"loudnorm=I=-16:TP=-1.5:LRA=10,aresample={RATE},apad", "-ac", 1, "-c:a", "aac", "-b:a", "96k"]
+    frames = math.ceil(seconds * FPS)
+    _run(["-loop", 1, "-framerate", FPS, "-i", staging/"ending.jpg", *inputs, "-map", "0:v:0",
+          *audio, "-vf", f"fade=out:s={frames-18}:n=17:color=0x1e2927,format=yuv420p",
+          "-frames:v", frames, "-t", frames/FPS, "-c:v", "libx264", "-threads", 2,
+          "-preset", "veryfast", "-crf", 17, "-color_primaries", "bt709", "-colorspace", "bt709",
+          "-color_trc", "bt709", "-movflags", "+faststart", staging/"ending.mp4"])
+    (staging/"ending.txt").write_text(line+"\n", encoding="utf-8")
+
+
 def render(manifest, ingest_dir, story, output, *, narrated=False):
     """Build recap.mp4, recap.mlt, editable art, visual QA, credits and VO cues."""
     from .progress import report as progress
@@ -420,6 +461,8 @@ def render(manifest, ingest_dir, story, output, *, narrated=False):
         previous_order = -1
         kinds = manifest.get("picture_kinds", {})
         speech = {}
+        narrator = None
+        directed = story.get("direction") == "balanced"
         if narrated:
             from .tts import Narrator, RATE
             narrator = Narrator(output.parent / "cache" / "tts", story.get("wpm", 230))
@@ -525,7 +568,13 @@ def render(manifest, ingest_dir, story, output, *, narrated=False):
                     shot["motion"] = "hold"
                 if part == 0 and beat.get("tilt") and nframes >= FPS:
                     shot["tilt"] = .012
-                if part == 0 and beat.get("transition") == "paper" and shots:
+                if directed:
+                    if not shots:
+                        shot["motion"] = "hold"
+                        shot.pop("tilt", None)
+                    hint = beat.get("transition", "auto") if part == 0 else "cut"
+                    shot["incoming"] = select_transition(shot, shots[-1] if shots else None, hint, FPS)
+                elif part == 0 and beat.get("transition") == "paper" and shots:
                     shot["paper_in"] = min(6,max(1,nframes//5))
                     shots[-1]["paper_out"] = min(5,max(1,shots[-1]["frames"]//5))
                 shots.append(shot)
@@ -534,8 +583,14 @@ def render(manifest, ingest_dir, story, output, *, narrated=False):
         for i,shot in enumerate(shots):
             progress("render",current=i,total=len(shots))
             path = staging/f"clip-{i:04}.mp4"
-            _encode(shot, path, staging)
-            if any(shot.get(name) for name in ("tilt", "paper_in", "paper_out")):
+            incoming = shot.get("incoming")
+            if incoming and incoming[0]:
+                _run(["-sseof", "-0.13", "-i", staging/f"clip-{i-1:04}.mp4",
+                      "-update", 1, staging/"previous.png"])
+                _encode(shot, path, staging, incoming)
+            else:
+                _encode(shot, path, staging)
+            if (incoming and incoming[0]) or any(shot.get(name) for name in ("tilt", "paper_in", "paper_out")):
                 clip = f"motion/{Path(shot['plate']).stem}.mp4"
                 shutil.copyfile(path, staging/clip)
                 shot["motion_clip"] = clip
@@ -561,6 +616,9 @@ def render(manifest, ingest_dir, story, output, *, narrated=False):
             mux = ["-i", staging/"narration.wav", "-map","1:a:0","-c:a","aac","-b:a","96k"]
         _run(["-f","concat","-safe","1","-i",concat, *mux, "-map","0:v:0","-c:v","copy",
               "-movflags","+faststart",staging/"recap.mp4"])
+        outro = ending_line(story.get("ending", "off"), story.get("closing_message"))
+        if outro:
+            _ending(staging, shots[-1]["plate"], outro, story.get("wpm", 200), narrator)
         _shotcut(shots, staging/"recap.mlt", title, narrated)
         _contact_sheet(staging/"recap.mp4", shots, staging/"contact-sheet.jpg", title)
         _credits(shots, manifest, staging/"media-credits.txt")
@@ -579,6 +637,12 @@ def render(manifest, ingest_dir, story, output, *, narrated=False):
             page.replace(output/page.name)
         for name in ("recap.mp4","recap.mlt","contact-sheet.jpg","voiceover.csv","media-credits.txt"):
             (staging/name).replace(output/name)
+        if outro:
+            for name in ("ending.mp4", "ending.txt"):
+                (staging/name).replace(output/name)
+        else:
+            for name in ("ending.mp4", "ending.txt"):
+                (output/name).unlink(missing_ok=True)
         if narrated:
             (staging/"narration.wav").replace(output/"narration.wav")
     return output/"recap.mp4"

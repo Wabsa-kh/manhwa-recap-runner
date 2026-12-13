@@ -80,7 +80,13 @@ def load_config(path, output_override=None):
         reading = settings.get("reading", "native")
         if reading not in {"index", "native"}:
             raise ValueError("reading must be native or index")
-        jobs.append(dict(link=link, id=_series_id(link), source={**options, "url": link},
+        from .presentation import ending_line
+        closing = settings.get("closing_message")
+        if closing is not None:
+            if not isinstance(closing, str):
+                raise ValueError("closing_message must be text")
+            ending_line("final", closing)
+        jobs.append(dict(closing=closing, link=link, id=_series_id(link), source={**options, "url": link},
                          first=first, last=last, reading=reading,
                          notes=(path.parent / settings["editor_notes"]).resolve() if settings.get("editor_notes") else None,
                          wpm=_number(settings, "wpm", 230, 80, 350, whole=True),
@@ -193,9 +199,14 @@ def run_series(config_path, *, plan_only=False, output_override=None):
                 save_json(active_file, partial)
                 progress("download", volume=volume)
                 source = fetch_selected(job["source"], download_dir, inputs)
+                _remember_downloads(download_dir, source)
                 args = [sys.executable, "-m", "recap", "run", "--source", str(source), "--out", str(destination),
                         "--chapter-offset", str(inputs[0].ordinal-1), "--reading", job["reading"], "--workers", str(workers),
                         "--beats-per-chapter", str(job["beats"]), "--wpm", str(job["wpm"]), "--target-words", str(words)]
+                args += ["--part", "--ending", "final" if last == min(job["last"], catalog[-1].ordinal)
+                         else "next"]
+                if job["closing"]:
+                    args += ["--closing-message", job["closing"]]
                 previous = [v for v in state if v["chapters"][-1]["ordinal"] == first-1]
                 if previous:
                     args += ["--previous-video", str(checkpoint / previous[-1]["volume"])]
@@ -228,7 +239,7 @@ def run_series(config_path, *, plan_only=False, output_override=None):
                     save_json(handoff / name, json.loads((destination/name).read_text(encoding="utf-8")))
                 count = sum(word_count(b["line"]) for b in story["beats"])
                 row.update(words=count, estimated_voice_seconds=round(count*60/job["wpm"], 1),
-                           status="completed", elapsed_s=round(partial["elapsed_s"]+time.monotonic()-start, 1),
+                           status="completed", catalog_end=catalog[-1].ordinal, elapsed_s=round(partial["elapsed_s"]+time.monotonic()-start, 1),
                            github_run=os.getenv("GITHUB_RUN_ID"))
                 state = sorted([*state, row], key=lambda v: v["chapters"][0]["ordinal"])
                 save_json(state_file, state)
@@ -240,3 +251,41 @@ def run_series(config_path, *, plan_only=False, output_override=None):
             save_json(out / "last-session.json", {"volumes": report, "chapters": budget-remaining,
                                                  "elapsed_s": round(time.monotonic()-started, 1)})
     return report
+
+
+def _remember_downloads(directory, source):
+    mark = directory/"downloaded.json"
+    cached = _read(mark, {})
+    for path in source.iterdir():
+        if not path.name[:5].isdigit():
+            continue
+        count = sum(1 for file in path.iterdir() if file.is_file()) if path.is_dir() else 1
+        cached[str(int(path.name[:5]))] = count
+    save_json(mark, cached)
+    return cached
+
+
+def prefetch(config_path, output_override=None):
+    """Save source chapters independently of reader, writer and TTS availability."""
+    from .progress import report
+    from .sources import fetch_selected, list_chapters
+
+    out, budget, _, max_minutes, jobs = load_config(config_path, output_override)
+    start = time.monotonic()
+    with _job_lock(out):
+        for job in jobs:
+            directory = out/"sources"/job["id"]
+            mark = directory/"downloaded.json"
+            completed = _read(mark, {})
+            catalog = list_chapters(job["source"], directory)
+            selected = [c for c in catalog if job["first"] <= c.ordinal <= job["last"]]
+            for chapter in selected:
+                if str(chapter.ordinal) in completed:
+                    continue
+                if not budget or time.monotonic()-start >= max_minutes*60:
+                    return
+                view = fetch_selected(job["source"], directory, [chapter])
+                completed = _remember_downloads(directory, view)
+                report("download", current=len(completed), total=len(selected))
+                print(f"Saved chapter {chapter.ordinal} ({len(completed)}/{len(selected)}).", flush=True)
+                budget -= 1

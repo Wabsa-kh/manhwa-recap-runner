@@ -1,8 +1,4 @@
 @echo off
 cd /d "%~dp0"
-if exist ".venv\Scripts\python.exe" (
-    ".venv\Scripts\python.exe" -m recap.desktop
-) else (
-    python -m recap.desktop
-)
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0start-recap.ps1" -Dashboard
 if errorlevel 1 pause

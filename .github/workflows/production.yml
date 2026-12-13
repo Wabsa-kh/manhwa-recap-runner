@@ -6,8 +6,13 @@ on:
       backend:
         description: Worker that makes the videos
         type: choice
-        options: [github, colab]
-        default: github
+        options: [auto, github, colab]
+        default: auto
+      phase:
+        description: Download source pages or run the complete production
+        type: choice
+        options: [production, download]
+        default: production
   schedule:
     - cron: '17 8 * * *'
 
@@ -37,10 +42,13 @@ jobs:
           python -m pip install -r requirements.txt 'faster-whisper==1.2.1'
       - name: Run production and checkpoint to Drive
         env:
-          BACKEND: ${{ inputs.backend || vars.MANHWA_BACKEND || 'github' }}
+          BACKEND: ${{ inputs.backend || vars.MANHWA_BACKEND || 'auto' }}
+          PHASE: ${{ inputs.phase || 'production' }}
           RCLONE_CONFIG_CONTENT: ${{ secrets.MANHWA_RCLONE_CONFIG }}
           DRIVE_REMOTE: ${{ vars.MANHWA_DRIVE_REMOTE || 'manhwa:' }}
           COLAB_ADC_JSON: ${{ secrets.MANHWA_COLAB_ADC }}
+          COLAB_ADC_JSON_2: ${{ secrets.MANHWA_COLAB_ADC_2 }}
+          COLAB_ADC_JSON_3: ${{ secrets.MANHWA_COLAB_ADC_3 }}
           SUPABASE_URL: ${{ vars.MANHWA_SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.MANHWA_SUPABASE_SECRET }}
           SUPABASE_OWNER_ID: ${{ vars.MANHWA_SUPABASE_OWNER_ID }}

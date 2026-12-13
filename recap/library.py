@@ -10,6 +10,24 @@ from .jobs import load_config
 from .nim import save_json
 
 
+def join(clips, destination):
+    """Join compatible H.264 clips with stream copy and atomically publish the MP4."""
+    destination = Path(destination)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as folder:
+        scratch = Path(folder)
+        playlist = scratch/"clips.ffconcat"
+        with playlist.open("w", encoding="utf-8") as stream:
+            for clip in clips:
+                name = Path(clip).resolve().as_posix()
+                if "\n" in name or "\r" in name:
+                    raise ValueError("A clip path cannot contain a line break.")
+                stream.write("file '" + name.replace("'", "'\\''") + "'\n")
+        subprocess.run(["ffmpeg","-loglevel","error","-nostdin","-f","concat","-safe","0",
+                        "-i",str(playlist),"-map","0:v:0","-map","0:a:0?","-c","copy","-movflags","+faststart",
+                        str(scratch/"joined.mp4")], check=True)
+        (scratch/"joined.mp4").replace(destination)
+
+
 def assemble(config, override=None):
     root, _, _, _, jobs = load_config(config, override)
     outputs = []
@@ -31,7 +49,7 @@ def assemble(config, override=None):
             script = base / volume / "script.md"
             if not movie.is_file() or not script.is_file():
                 raise FileNotFoundError(f"Restore the completed volume folder before joining: {base / volume}")
-            parts.append(f"file '{rel}'\n")
+            parts.append(movie)
             narrated.append(bool(subprocess.check_output(
                 ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index",
                  "-of", "csv=p=0", str(movie)]).strip()))
@@ -41,27 +59,24 @@ def assemble(config, override=None):
             continue
         if any(narrated) and not all(narrated):
             raise ValueError("Render every volume with narration before joining it with narrated volumes.")
-        stamp = hashlib.sha256(json.dumps([2, signature]).encode()).hexdigest()
+        selected = [c["ordinal"] for row in rows for c in row["chapters"]]
+        ending = parts[-1].with_name("ending.mp4")
+        full_range = list(range(job["first"], job["last"]+1))
+        complete = selected == full_range
+        if rows[-1].get("catalog_end") == selected[-1]:
+            complete |= selected == full_range[:len(selected)]
+        if ending.is_file() and complete:
+            parts.append(ending)
+            signature.append(("closing", ending.stat().st_size, ending.stat().st_mtime_ns))
+        stamp = hashlib.sha256(json.dumps([3, signature]).encode()).hexdigest()
         movie = dest / "full-recap.mp4"
         receipt = dest / "assembly.json"
         if receipt.exists() and movie.is_file() and (dest/"script.md").is_file():
             if json.loads(receipt.read_text(encoding="utf-8")).get("fingerprint") == stamp:
                 outputs.append(movie)
                 continue
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=base, suffix=".ffconcat", delete=False) as file:
-            file.writelines(parts)
-            playlist = Path(file.name)
-        try:
-            with tempfile.TemporaryDirectory(dir=dest) as folder:
-                tmp = Path(folder)
-                subprocess.run(["ffmpeg","-loglevel","error","-nostdin","-f","concat","-safe","1",
-                                "-i",str(playlist),"-map","0:v:0","-map","0:a:0?","-c","copy","-movflags","+faststart",
-                                str(tmp/movie.name)], check=True)
-                (tmp/"script.md").write_text("\n\n".join(scripts), encoding="utf-8")
-                (tmp/movie.name).replace(movie)
-                (tmp/"script.md").replace(dest/"script.md")
-                save_json(receipt, {"fingerprint": stamp, "volumes": [r["volume"] for r in rows]})
-        finally:
-            playlist.unlink(missing_ok=True)
+        join(parts, movie)
+        (dest/"script.md").write_text("\n\n".join(scripts), encoding="utf-8")
+        save_json(receipt, {"fingerprint": stamp, "volumes": [r["volume"] for r in rows]})
         outputs.append(movie)
     return outputs

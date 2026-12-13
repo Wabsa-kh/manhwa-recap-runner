@@ -118,6 +118,11 @@ queue.addEventListener('submit', async event => {
   event.preventDefault();
   if (!session) return;
   const values = Object.fromEntries(new FormData(queue));
+  const words = (values.closing_message || "").trim().split(/\s+/).filter(Boolean).length;
+  if (words && (words < 12 || words > 90)) {
+    status.textContent = 'Write 12 to 90 words for the optional closing message.';
+    return;
+  }
   const button = queue.querySelector('button');
   button.disabled = true;
   try {
@@ -126,6 +131,7 @@ queue.addEventListener('submit', async event => {
       headers: {apikey: session.key, Authorization: 'Bearer ' + session.token, 'Content-Type': 'application/json'},
       body: JSON.stringify({series_url: values.series_url.trim(), title:values.title.trim() || null,
                             first_chapter:Number(values.first_chapter), target_minutes:Number(values.target_minutes),
+                            ...((values.closing_message || "").trim() ? {closing_message:(values.closing_message || "").trim()} : {}),
                             last_chapter: Number(values.last_chapter)}),
     });
     if (!response.ok) throw new Error('Use a WeebCentral series link and a valid ending chapter.');

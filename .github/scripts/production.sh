@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
-[[ "${BACKEND:-github}" =~ ^(github|colab)$ ]]
+[[ "${BACKEND:-auto}" =~ ^(auto|github|colab)$ ]]
+[[ "${PHASE:-production}" =~ ^(production|download)$ ]]
 : "${RCLONE_CONFIG_CONTENT:?Add the dedicated Drive config as MANHWA_RCLONE_CONFIG}"
-: "${NVIDIA_API_KEY:?Add NVIDIA_API_KEY to this repository}"
-: "${GEMINI_API_KEY:?Add GEMINI_API_KEY to this repository}"
+if [[ "${PHASE:-production}" == production ]]; then
+    : "${NVIDIA_API_KEY:?Add NVIDIA_API_KEY to this repository}"
+    : "${GEMINI_API_KEY:?Add GEMINI_API_KEY to this repository}"
+fi
 scratch=$(mktemp -d)
 export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
 export RCLONE_CONFIG="$scratch/drive.conf"
@@ -17,13 +20,31 @@ state="${base}manhwa-production/state"
 prod="$scratch/job"
 mkdir -p "$prod/output" "$prod/data/cloud-source"
 export RECAP_PROGRESS_FILE="$prod/output/.production-progress.json"
-trap 'rm -rf -- "$scratch"' EXIT
+session=""
+reported=0
+finish() {
+    local rc=$?
+    if [[ -n "$session" ]]; then
+        timeout 45s colab --auth adc stop -s "$session" >/dev/null 2>&1 || true
+    fi
+    if [[ -n "${QUEUE_ID:-}" && "$reported" == 0 ]]; then
+        python .github/scripts/production_status.py paused "$prod/output" || true
+    fi
+    rm -rf -- "$scratch"
+    return "$rc"
+}
+trap finish EXIT
 cp -R recap requirements.txt "$prod/"
 cp recap.cloud.toml "$prod/recap.toml"
 QUEUE_ID=$(python .github/scripts/production_status.py claim "$prod/recap.toml")
 export QUEUE_ID
 if [[ -n "$QUEUE_ID" ]]; then
     [[ "$QUEUE_ID" =~ ^[a-f0-9-]{36}$ ]]
+    if [[ -f "$prod/storage-remote" ]]; then
+        base=$(cat "$prod/storage-remote")
+        [[ "$base" =~ ^[A-Za-z0-9_-]+:$ ]]
+        rclone config dump | python -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get(sys.argv[1],{}).get("type")=="crypt" else "Restore the configured encrypted Drive to resume this project.")' "${base%:}"
+    fi
     state="${base}manhwa-production/queue/$QUEUE_ID"
 elif grep -Fq 'example.org/replace-with-your-series' "$prod/recap.toml"; then
     echo "No queued series. Configure a source or queue one from the dashboard."
@@ -42,25 +63,57 @@ rclone copy "$state/output" "$prod/output"
 python .github/scripts/production_status.py running
 
 status=0
-if [[ "$BACKEND" == 'colab' ]]; then
-    : "${COLAB_ADC_JSON:?Add the new Colab OAuth file as MANHWA_COLAB_ADC}"
+ran_colab=0
+cache_filter=(--exclude '/sources/*/sources/*/selections/**' --exclude '**/.recap-render-*/**'
+              --exclude '**/.series-running' --exclude '**/.running' --exclude '**/*.tmp')
+if [[ "${PHASE:-production}" == download ]]; then
+    export BACKEND=github
+    (cd "$prod" && timeout 100m python -m recap series --config recap.toml --out output --download-only) \
+        >"$scratch/worker.log" 2>&1 || status=$?
+elif [[ "$BACKEND" != github && -n "${COLAB_ADC_JSON:-}${COLAB_ADC_JSON_2:-}${COLAB_ADC_JSON_3:-}" ]]; then
     python -m pip install 'google-colab-cli==0.8.0'
     export GOOGLE_APPLICATION_CREDENTIALS="$scratch/colab-adc.json"
-    printf '%s' "$COLAB_ADC_JSON" > "$GOOGLE_APPLICATION_CREDENTIALS"
-    unset COLAB_ADC_JSON
-    session="manhwa-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}"
-    trap 'colab --auth adc stop -s "$session" >/dev/null 2>&1 || true; rm -rf -- "$scratch"' EXIT
-    tar --exclude='__pycache__' -cf "$scratch/job.tar" -C "$prod" .
-    python -c 'import json,os,sys; json.dump({k:os.environ[k] for k in ("NVIDIA_API_KEY","GEMINI_API_KEY")},sys.stdout)' > "$scratch/model.json"
-    colab --auth adc new -s "$session"
-    colab --auth adc upload -s "$session" "$scratch/job.tar" /content/manhwa-job.tar
-    colab --auth adc upload -s "$session" "$scratch/model.json" /content/manhwa-model.json
-    timeout 230m colab --auth adc exec -s "$session" -f .github/scripts/colab_production.py >"$scratch/worker.log" 2>&1 || status=$?
-    colab --auth adc download -s "$session" /content/manhwa-output.tar "$scratch/output.tar"
-    python -c 'import sys,tarfile; f=tarfile.open(sys.argv[1]); f.extractall(sys.argv[2],filter="data")' "$scratch/output.tar" "$prod"
-    status=$(cat "$prod/worker-status")
-    [[ "$status" =~ ^[0-9]+$ ]]
-else
+    for slot in primary 2 3; do
+        credential="COLAB_ADC_JSON"
+        if [[ "$slot" != primary ]]; then credential+="_$slot"; fi
+        if [[ -z "${!credential:-}" ]]; then continue; fi
+        printf '%s' "${!credential}" > "$GOOGLE_APPLICATION_CREDENTIALS"
+        candidate="manhwa-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}-$slot"
+        if timeout 100s colab --auth adc new -s "$candidate" >"$scratch/start.log" 2>&1; then
+            session="$candidate"
+            echo "Colab started using connection slot $slot."
+            break
+        fi
+        timeout 30s colab --auth adc stop -s "$candidate" >/dev/null 2>&1 || true
+        echo "Colab startup failed for slot $slot."
+        if grep -Eiq 'quota|rate.?limit|resource.exhausted|(^|[^0-9])429([^0-9]|$)' "$scratch/start.log"; then
+            echo "Colab reported a usage limit. Deferring Colab and using the GitHub worker."
+            break
+        fi
+    done
+    unset COLAB_ADC_JSON COLAB_ADC_JSON_2 COLAB_ADC_JSON_3
+    if [[ -n "$session" ]]; then
+        export BACKEND=colab
+        ran_colab=1
+        tar --exclude='__pycache__' --exclude='selections' -cf "$scratch/job.tar" -C "$prod" .
+        python -c 'import json,os,sys; json.dump({k:os.environ[k] for k in ("NVIDIA_API_KEY","GEMINI_API_KEY")},sys.stdout)' > "$scratch/model.json"
+        colab --auth adc upload -s "$session" "$scratch/job.tar" /content/manhwa-job.tar
+        colab --auth adc upload -s "$session" "$scratch/model.json" /content/manhwa-model.json
+        timeout 218m colab --auth adc exec -s "$session" -f .github/scripts/colab_production.py >"$scratch/worker.log" 2>&1 || status=$?
+        if colab --auth adc download -s "$session" /content/manhwa-output.tar "$scratch/output.tar"; then
+            python -c 'import sys,tarfile; f=tarfile.open(sys.argv[1]); f.extractall(sys.argv[2],filter="data")' "$scratch/output.tar" "$prod"
+            status=$(cat "$prod/worker-status")
+            [[ "$status" =~ ^[0-9]+$ ]]
+        else
+            echo "Colab returned no recoverable output. The prior Drive checkpoint is intact."
+            status=75
+        fi
+        timeout 45s colab --auth adc stop -s "$session" >/dev/null 2>&1 || true
+        session=""
+    fi
+fi
+if [[ "${PHASE:-production}" == production && "$ran_colab" == 0 ]]; then
+    export BACKEND=github
     (cd "$prod" && exec timeout --kill-after=30s 235m python -m recap series --config recap.toml --out output --until-done --narrate --combine) >"$scratch/worker.log" 2>&1 &
     job=$!
     (
@@ -93,14 +146,20 @@ else
 fi
 
 # Publish media/cache first. A restored receipt must never point to an incomplete upload.
-rclone copy "$prod/output" "$state/output" --exclude '/checkpoint/**' --exclude '**/.recap-render-*/**' --exclude '**/.running' --exclude '**/.series-running'
-rclone cryptcheck "$prod/output" "$state/output" --one-way --exclude '/checkpoint/**' --exclude '**/.recap-render-*/**' --exclude '**/.running' --exclude '**/.series-running'
+rclone copy "$prod/output" "$state/output" --exclude '/checkpoint/**' "${cache_filter[@]}"
+rclone cryptcheck "$prod/output" "$state/output" --one-way --exclude '/checkpoint/**' "${cache_filter[@]}"
 if [[ -d "$prod/output/checkpoint" ]]; then
     rclone copy "$prod/output/checkpoint" "$state/output/checkpoint"
     rclone cryptcheck "$prod/output/checkpoint" "$state/output/checkpoint" --one-way
 fi
 if [[ "${GITHUB_RUN_ID:-}" =~ ^[0-9]+$ && "${GITHUB_RUN_ATTEMPT:-}" =~ ^[0-9]+$ ]]; then
     rclone copyto "$scratch/worker.log" "$state/logs/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.txt"
+fi
+if [[ "${PHASE:-production}" == download ]]; then
+    python .github/scripts/production_status.py paused "$prod/output"
+    reported=1
+    echo "Download stage ended. Verified chapters are available for production."
+    exit "$status"
 fi
 if [[ "$status" == 0 && -n "$QUEUE_ID" ]]; then
     python - "$prod" <<'PY' || status=$?
@@ -149,4 +208,5 @@ else
     echo "Production paused with exit code $status. Saved work and logs are on the configured Drive."
     python .github/scripts/production_status.py paused "$prod/output"
 fi
+reported=1
 exit "$status"

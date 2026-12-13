@@ -151,7 +151,10 @@ def write_story(client, manifest, observations, out, target, outline, verified, 
             "actual reaction is available. Other IDs "
             "can be included in refs. Distinguish in-story broadcasts, chat messages and system "
             "screens from out-of-story creator credits or advisories, which must be omitted. "
-            "When the scene changes, make who, where and when intelligible. Open directly on action. "
+            "On the first beat, establish who is there and what changes in a simple spoken opening. "
+            "Use a natural time phrase such as One day only if it fits the source. Let the final "
+            "confirmed consequence land before stopping. When the scene changes, make who, where "
+            "and when intelligible. "
             "Bridge the last spoken thought; do not reintroduce the same exam or person at chapter "
             "boundaries. Save personal names until the reader reaches their introduction. Use a "
             "role or the printed moniker until then. Prefer concise sentences, contractions, vivid "
@@ -171,6 +174,8 @@ def write_story(client, manifest, observations, out, target, outline, verified, 
             "next picture just ahead of its spoken mention. "
             "Use a subdued blurred background on a few illustrated action beats. Use vertical "
             "layout to let a single tall reveal fill the height. Begin the opening with a hold. "
+            "Set transition to auto unless a motivated link is clear. Use dissolve for reflection, "
+            "wipe-down when continuing down the strip, or paper for a genuine time jump. "
             "When a beat needs a third distinct image, set panels to three cited picture IDs "
             "in reading order, including id. Use this only for a distinct setup, action and reaction. "
             "Speak in simple third-person past tense, as if telling a friend what happened. "
@@ -191,7 +196,7 @@ def write_story(client, manifest, observations, out, target, outline, verified, 
             "other characters and never use outside knowledge. Track newly confirmed names, "
             "relationships, time jumps, locations, material mysteries in memory with scene references. "
             'Output JSON only: {"beats":[{"id":"current art scene ID","refs":["all supporting IDs including id"],'
-            '"line":"voice-over sentence","cutaway":null,"panels":[],"reveal_at":0.45,"motion":"hold","background":"paper or blur","layout":"auto or vertical","picture_note":"what the picture communicates"}],"memory":[{"fact":"confirmed fact or explicitly open question",'
+            '"line":"voice-over sentence","cutaway":null,"panels":[],"reveal_at":0.45,"transition":"auto","motion":"hold","background":"paper or blur","layout":"auto or vertical","picture_note":"what the picture communicates"}],"memory":[{"fact":"confirmed fact or explicitly open question",'
             '"refs":["current chapter IDs"]}]}. Ordered picture IDs are mandatory.'
         )
 
@@ -223,7 +228,8 @@ def write_story(client, manifest, observations, out, target, outline, verified, 
         progress("write",current=number+1,total=len(chapters))
         print(f"Reviewed {chapter['name']}: {len(reviewed['beats'])} beats.", flush=True)
     from .narration import finish_voice
-    finish_voice(client, all_beats, observations, verified, editor_notes, target_words)
+    finish_voice(client, all_beats, observations, verified, editor_notes, target_words,
+                 previous=carry.get("last_lines", ()))
     story = {"title": manifest.get("title", "Comic recap"), "wpm": wpm, "target_words": target_words,
              "narration_tempo": "auto", "narration_level": True,
              "words": sum(word_count(b["line"]) for b in all_beats), "beats": all_beats}

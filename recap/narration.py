@@ -16,6 +16,18 @@ The pictures already tell part of the story. Skip visible gestures and scenery u
 change what happens. Say what someone asked, what they learned, why an action mattered when
 the source gives a reason, or what changed afterward. Leave room for a visual reveal.
 
+Apply the opening and closing guidance only to opening_id and closing_id.
+Opening: give the viewer a person, a situation, and a concrete change. "One day" is fine
+when the source plainly begins with an incident; use it at most once. A specific time,
+place or ordinary routine can do the same job. For a later part, briefly connect to the
+last confirmed event and continue from there. Never tell a twist before it appears.
+Use cause and consequence where the source supports it. Give a turning point space for
+one extra detail or reaction. Let connective moments go by quickly.
+Closing: complete the last shown action and give its immediate result or consequence
+room to land. If the source leaves something open, describe the position the characters
+are actually in. Never guess the next scene. The subscribe message and sign-off are
+handled separately. Do not add either to the story.
+
 Each supplied beat needs one line for its picture. Facts in editor notes override the draft.
 Use the visible cues to settle names, numbers, who acted, whether the result was shown, and when.
 Never turn a wager into a win, a promise into an escape, or an unstarted test into a score.
@@ -24,7 +36,7 @@ and connect adjacent lines naturally. Aim for the supplied word budget. Return J
 {"lines":{"exact beat id":"One or two plain spoken sentences."}}."""
 
 
-def finish_voice(client, beats, observations, verified, notes, target_words=None):
+def finish_voice(client, beats, observations, verified, notes, target_words=None, *, previous=()):
     """Edit spoken lines in place; visual choices and citations remain associated with each beat."""
     total = len(beats)
     for start in range(0, total, 30):
@@ -38,7 +50,9 @@ def finish_voice(client, beats, observations, verified, notes, target_words=None
             submitted.append([beat["id"], beat["line"], cues])
         brief = {
             "words": round((target_words or total*18)*len(group)/total),
-            "previous": [b["line"] for b in beats[max(0,start-2):start]],
+            "previous": [b["line"] for b in beats[max(0,start-2):start]] or list(previous)[-2:],
+            "opening_id": ids[0] if start == 0 else None,
+            "closing_id": ids[-1] if start+len(group) == total else None,
             "beats": submitted,
             "editor_notes": [n["note"] for n in notes if any(
                 r.partition("-")[0] in chapter_ids for r in n["refs"])],

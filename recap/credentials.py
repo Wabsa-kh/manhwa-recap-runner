@@ -44,13 +44,13 @@ def _vault():
     return api
 
 
-def get_key():
-    key = os.environ.get("NVIDIA_API_KEY", "").strip()
+def get_key(target=TARGET, variable="NVIDIA_API_KEY"):
+    key = os.environ.get(variable, "").strip()
     if key or sys.platform != "win32":
         return key
     api = _vault()
     item = CredPtr()
-    if not api.CredReadW(TARGET, GENERIC, 0, ctypes.byref(item)):
+    if not api.CredReadW(target, GENERIC, 0, ctypes.byref(item)):
         error = ctypes.get_last_error()
         if error == NOT_FOUND:
             return ""
@@ -62,13 +62,13 @@ def get_key():
         api.CredFree(item)
 
 
-def save_key(key):
+def save_key(key, target=TARGET):
     api = _vault()
     encoded = key.strip().encode("utf-16-le")
     if not encoded or len(encoded) > 2560:
-        raise ValueError("Enter a nonempty NVIDIA developer key of at most 1280 characters.")
+        raise ValueError("Enter a nonempty developer key of at most 1280 characters.")
     blob = (ctypes.c_ubyte * len(encoded)).from_buffer_copy(encoded)
-    item = Credential(Type=GENERIC, TargetName=TARGET, UserName="NVIDIA",
+    item = Credential(Type=GENERIC, TargetName=target, UserName="Manhwa Studio",
                       CredentialBlobSize=len(blob), CredentialBlob=blob, Persist=LOCAL_MACHINE)
     if not api.CredWriteW(ctypes.byref(item), 0):
         raise ctypes.WinError(ctypes.get_last_error())

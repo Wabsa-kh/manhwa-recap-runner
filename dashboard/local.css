@@ -36,3 +36,13 @@ pre {font:12px/1.6 ui-monospace,monospace;background:#18161e;padding:8px;white-s
 #cloud-worker a {color:var(--accent)}
 button:disabled {opacity:.55;cursor:wait}
 @media(max-width:520px){.overview{grid-template-columns:repeat(2,minmax(0,1fr))}aside{flex-wrap:wrap}}
+
+[hidden] { display: none !important; }
+textarea { width: 100%; border: 1px solid #d9e1df; border-radius: .65rem; padding: .65rem; font: inherit; resize: vertical; }
+.connections { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,16rem),1fr)); gap: 1.2rem; margin-top: 1.25rem; }
+.connections > div { border: 1px solid #e0e8e5; border-radius: .9rem; padding: 1rem; }
+.connections h3 { margin: 0 0 .8rem; }
+.cloud-check { margin-top: 1rem; }
+#cloud-status { display: flex; flex-wrap: wrap; gap: .45rem 1rem; }
+#cloud-status p { margin: .5rem 0 0; }
+progress { display: block; width: 100%; height: .3rem; margin-top: .3rem; accent-color: #1d755b; }

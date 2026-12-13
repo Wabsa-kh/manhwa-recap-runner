@@ -1,16 +1,18 @@
 # Make a recap
 
-Double-click **Open Manhwa Dashboard.cmd** to queue a WeebCentral link or a local chapter folder, see worker progress, pause or resume work, and play finished videos. The dashboard is served on this PC. Its queue survives a restart. Add a Gemini key in Audio to generate narration during that dashboard session. The hosted queue is available separately in the sidebar.
+Double-click **Open Manhwa Dashboard.cmd**. Choose **WeebCentral series** or **Local chapter folder**, enter the chapter range and a target duration, then queue the recap. The queue survives a restart and supports pause, resume, stage progress, worker logs and playback.
 
-1. Open **recap.toml**. Paste your series URL into `links`. The example is already set up for the five episodes on this PC.
-2. Double-click **Start Recap.cmd**. On first use, enter your NVIDIA key. You can save it in Windows Credential Manager. If the key was shared in a chat, replace it in NVIDIA's dashboard before saving it for regular use.
-3. Find the joined movie and recording script in **runs/series/library/** under the series name. Each individual video, editable Shotcut project, timing sheet and credits are under **runs/series/videos/**. Keep the `art` folder beside the `.mlt` project. The MP4 is silent so you can record your own voice-over.
+Add an NVIDIA key for reading and writing and a Gemini key for narration under **Local connections**. Use **Remember on this PC** to keep them in Windows Credential Manager. The local and hosted connection settings are separate.
 
-The launcher continues through the selected chapters automatically. It stores progress between sessions and waits for repeated temporary service limits up to `max_quota_wait_hours`. If that budget expires or the machine stops, reopen the same launcher with the same output folder. The reader reuses validated results. The current WeebCentral example uses the local mirror because this machine received an access challenge from the live site. The completed five-episode demo is registered in the local library, so reopening the launcher skips those episodes.
+For unattended production, use **Hosted production** and follow [Cloud setup](CLOUD-SETUP.md). Queue the series in the hosted dashboard. After a verified first run, enable the daily worker. Local jobs need this PC. Hosted jobs run in GitHub or Colab with checkpoints saved on encrypted Drive.
 
-### Choose the length
+The target duration is an estimate. The planner groups whole chapters based on observed script density and renders against actual Charon audio. The optional closing message is spoken over the last image separately from the story. Full compilations use one sign-off. **Download chapters only** in hosted production gathers sources independently of the AI models.
 
-In `[video]`, `wpm = 230` gives about 3.83 words per second. The default 2.5-minute video targets 575 words. For ten-minute volumes, use `target_minutes = 10`, `words_per_chapter = 230`, `max_chapters = 10` and about 12 beats per chapter. These are planning targets. Actual duration follows the finished narration. Set `last_chapter` for a bounded run. Roughly 200 chapters at five new chapters per session means about 40 sessions, which the Windows launcher can run back to back. The combined MP4 can span hours without asking the model to process hours of story at once.
+### Story and picture choices
+
+The reader preserves a chapter as one vertical strip and checks names, speakers and turning points against original-width artwork. The writer starts with a clear situation and a change. A simple opening like “One day” works when the source supports it. Give major turns more room, move quickly through connective action, and close on the last confirmed event. The subscribe message is a separate video element.
+
+The edit starts with a steady hold. The motion engine chooses transitions sparingly, with a normal cut for close action, a dissolve for a real change of scene, and a downward move when following a tall panel. Use the beat’s transition field for direct control. The presets live in recap/transitions.py.
 
 ### Use manga already on disk
 
@@ -49,5 +51,5 @@ For terminal automation use `python -m recap series --config recap.toml --until-
 | Another download service | Add a source adapter in `recap/sources.py` that returns ordered chapters and pages. The supplied HTTPS manifest adapter can read an image catalog you already host. |
 | Change the narration voice | Edit the final voice instructions in `recap/narration.py`. Sample timing and narration notes are in `pilot/reference-style.md`. |
 | Adjust which artwork appears | `recap/pictures.py` selects whole illustrated panels from the stitched master. `recap/render.py` controls framing and pacing. |
-| Add recorded audio or publishing | Start from the final MP4 and `voiceover.csv`. A future uploader can run after the local library writes its completion receipt. YouTube account linking and publishing are future additions. |
+| Add recorded audio or publishing | Start from the final MP4 and `voiceover.csv`. Hosted private YouTube publishing uses the verified completed assembly. See Cloud setup. |
 | Run on GitHub | Follow `.github/scripts/README.md`. The workflow stores private artifacts and can restore checkpoints from an earlier run. |

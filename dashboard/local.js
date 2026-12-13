@@ -13,8 +13,8 @@ async function update() {
     const state = await response.json();
     control = state.control;
     document.querySelector('#connection').textContent = 'Local worker ready';
-    document.querySelector('#voice-status').textContent = state.gemini ? 'Gemini voice connected for this session.' : 'Add a Gemini key for narrated jobs.';
-    document.querySelector('#reading-status').textContent = state.nvidia ? 'NVIDIA connected for this session.' : 'Add an NVIDIA key for page reading and writing.';
+    document.querySelector('#voice-status').textContent = state.gemini ? 'Gemini voice ready on this PC.' : 'Add a Gemini key for narrated jobs.';
+    document.querySelector('#reading-status').textContent = state.nvidia ? 'NVIDIA ready on this PC.' : 'Add an NVIDIA key for page reading and writing.';
     const filter = document.querySelector('#job-filter').value;
     const next = JSON.stringify([state.jobs,state.library,filter]);
     if (signature === next) return;
@@ -31,14 +31,26 @@ async function update() {
       const details = element('div', '', 'stack');
       const first = job.first || 1;
       details.append(element('strong',job.label),element('span',`${job.status} · chapters ${first}–${job.last}`,'meta'));
-      if (job.chapters || job.parts) details.append(element('span',`${job.chapters}/${job.last-first+1} chapters saved · ${job.parts} parts`,'meta'));
+      if (job.source_chapters || job.chapters || job.parts) {
+        const total = job.last-first+1;
+        details.append(element('span', job.source_chapters + '/' + total + ' downloaded · ' +
+                               job.chapters + ' rendered · ' + job.parts + ' parts','meta'));
+        if (job.source_pages) details.append(element('span',job.source_pages + ' source images cached','meta'));
+      }
       if (job.stage?.stage) {
         const timeline = element('div','','stage-list');
         for (const [id,label] of Object.entries(stages)) {
           const record = job.stage.stages?.[id];
           const state = job.status==='Completed' && record ? 'done' : record?.state;
           const item = element('span',label,`stage ${state || ''}`);
-          if (record?.total && state==='running') item.textContent += ` ${record.current}/${record.total}`;
+          if (record?.total && state==='running') {
+            item.append(' ' + record.current + '/' + record.total);
+            const meter = element('progress');
+            meter.max = record.total;
+            meter.value = record.current || 0;
+            meter.setAttribute('aria-label',label);
+            item.append(meter);
+          }
           timeline.append(item);
         }
         details.append(timeline);
@@ -82,10 +94,16 @@ function button(label, callback) {
   return item;
 }
 
+async function request(path, data) {
+  const response = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json','X-Recap-Control':control}, body:JSON.stringify(data)});
+  const reply = await response.json();
+  if (!response.ok) throw new Error(reply.error || 'The request could not be completed.');
+  return reply;
+}
+
 async function send(path, data) {
   try {
-    const response = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json','X-Recap-Control':control}, body:JSON.stringify(data)});
-    if (!response.ok) throw new Error((await response.json()).error);
+    await request(path,data);
     message.textContent = '';
     await update();
     return true;
@@ -100,7 +118,7 @@ document.querySelector('#job').addEventListener('submit', async event => {
   const form = event.currentTarget;
   const data = Object.fromEntries(new FormData(form));
   data.narrate = form.elements.narrate.checked;
-  if (await send('/api/queue', data)) form.elements.source.value = '';
+  if (await send('/api/queue', data)) { form.elements.source.value = ''; form.elements.closing.value = ''; }
 });
 document.querySelector('#key').addEventListener('submit', async event => {
   event.preventDefault();
@@ -112,14 +130,82 @@ document.querySelector('#reading-key').addEventListener('submit', async event =>
   const form = event.currentTarget;
   if (await send('/api/reading-key',Object.fromEntries(new FormData(form)))) form.reset();
 });
-document.querySelector('#hosted-run').addEventListener('submit',async event=>{
+const cloudMessage = document.querySelector('#cloud-message');
+const cloudStatus = document.querySelector('#cloud-status');
+const importForm = document.querySelector('#cloud-secret');
+const settingsForm = document.querySelector('#cloud-settings');
+const cloudKeyField = document.querySelector('#cloud-key');
+const cloudFileField = document.querySelector('#cloud-file');
+const usingFile = () => ['drive','colab','youtube'].includes(importForm.elements.kind.value);
+const settingHints = {
+  MANHWA_DRIVE_REMOTE:'manhwa:', MANHWA_SUPABASE_URL:'https://project.supabase.co',
+  MANHWA_SUPABASE_OWNER_ID:'User UUID from Supabase Auth', MANHWA_YOUTUBE_CHANNEL_ID:'UC…',
+  MANHWA_BACKEND:'auto, github or colab', MANHWA_PRODUCTION_ENABLED:'1 to enable or 0 to pause',
+  MANHWA_YOUTUBE_ENABLED:'1 to enable or 0 to pause', MANHWA_UPLOAD_PARTS:'1 for parts and full, 0 for full only',
+};
+
+function importFields() {
+  cloudFileField.hidden = !usingFile();
+  cloudKeyField.hidden = usingFile();
+  document.querySelector('#import-slot').hidden = importForm.elements.kind.value !== 'colab';
+}
+
+async function cloudAction(event, task) {
   event.preventDefault();
-  const button = event.currentTarget.querySelector('button');
+  const button = event.currentTarget.matches('button') ? event.currentTarget : event.currentTarget.querySelector('button');
   button.disabled = true;
-  const ok = await send('/api/hosted-run',Object.fromEntries(new FormData(event.currentTarget)));
-  if (ok) message.textContent = 'GitHub accepted the production run.';
-  button.disabled = false;
+  cloudMessage.textContent = '';
+  try {
+    await task();
+  } catch (error) {
+    cloudMessage.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+document.querySelector('#hosted-run').addEventListener('submit',event => cloudAction(event,async () => {
+  await request('/api/hosted-run',Object.fromEntries(new FormData(event.target)));
+  cloudMessage.textContent = 'GitHub accepted the worker run.';
+}));
+document.querySelector('#google-login').addEventListener('submit',event => cloudAction(event,async () => {
+  await request('/api/google-login',Object.fromEntries(new FormData(event.target)));
+  cloudMessage.textContent = 'Continue in the new sign-in window, then check hosted readiness.';
+}));
+importForm.addEventListener('submit',event => cloudAction(event,async () => {
+  const {kind,slot,key,file} = importForm.elements;
+  const content = usingFile() ? await file.files[0]?.text() : key.value;
+  if (!content) throw new Error('Choose a credentials file or enter the key.');
+  await request('/api/cloud-secret',{kind:kind.value,slot:slot.value,content});
+  key.value = file.value = '';
+  cloudMessage.textContent = 'Connection saved in Manhwa’s GitHub repository.';
+}));
+settingsForm.addEventListener('submit',event => cloudAction(event,async () => {
+  await request('/api/cloud-settings',Object.fromEntries(new FormData(settingsForm)));
+  settingsForm.elements.value.value = '';
+  cloudMessage.textContent = 'Production setting saved.';
+}));
+settingsForm.elements.name.addEventListener('change',event => {
+  settingsForm.elements.value.placeholder = settingHints[event.target.value] || '';
 });
+document.querySelector('#cloud-check').addEventListener('click',event => cloudAction(event,async () => {
+  const state = await request('/api/cloud-status',{});
+  const present = new Set(state.secrets);
+  const settings = state.settings;
+  const rows = [
+    ['Drive',present.has('MANHWA_RCLONE_CONFIG'),settings.MANHWA_DRIVE_REMOTE || 'manhwa:'],
+    ['Colab',state.secrets.some(name=>name.startsWith('MANHWA_COLAB_ADC')),state.secrets.filter(name=>name.startsWith('MANHWA_COLAB_ADC')).length+' saved accounts'],
+    ['Supabase',present.has('MANHWA_SUPABASE_SECRET') && settings.MANHWA_SUPABASE_URL && settings.MANHWA_SUPABASE_OWNER_ID,''],
+    ['NVIDIA',present.has('NVIDIA_API_KEY'),''],
+    ['Gemini voice',present.has('GEMINI_API_KEY'),''],
+    ['YouTube',present.has('MANHWA_YOUTUBE_TOKEN_JSON') && settings.MANHWA_YOUTUBE_CHANNEL_ID,settings.MANHWA_YOUTUBE_ENABLED==='1'?'private uploads enabled':''],
+    ['Schedule',settings.MANHWA_PRODUCTION_ENABLED==='1',''],
+  ];
+  cloudStatus.replaceChildren(...rows.map(([name,ready,detail]) => element('p',
+    name+' · '+(ready?'Configured':'Needs setup')+(ready && detail?' · '+detail:''),'meta')));
+}));
+importForm.elements.kind.addEventListener('change',importFields);
+importFields();
 document.querySelector('#job-filter').addEventListener('change',update);
 document.querySelector('[name=mode]').addEventListener('change', event => {
   document.querySelector('[name=source]').placeholder =

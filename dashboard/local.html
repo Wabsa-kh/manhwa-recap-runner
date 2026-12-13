@@ -14,7 +14,7 @@
     <a href="#queue">Queue</a>
     <a href="#library">Library</a>
     <a href="#audio">Connections</a>
-    <a href="/cloud/">GitHub production</a>
+    <a href="#cloud-worker">Hosted worker</a>
   </aside>
   <main>
     <header><div><h1>Manhwa Recap Studio</h1><p>Local production</p></div><span id="connection">Connecting…</span></header>
@@ -38,6 +38,7 @@
           </div>
           <label>Target minutes per video <input name="minutes" type="number" value="10" min="1" max="120" required></label>
           <label class="check"><input name="narrate" type="checkbox" checked> Generate Charon narration</label>
+          <label>Closing message <textarea name="closing" rows="3" maxlength="600" placeholder="Optional. Leave blank for the Studio sign-off."></textarea></label>
           <button>Queue recap</button>
         </form>
       </section>
@@ -51,17 +52,69 @@
     <section id="audio">
       <h2>Local connections</h2>
       <p id="reading-status"></p>
-      <form id="reading-key"><label>NVIDIA API key for this session <input name="key" type="password" autocomplete="off" required></label><button>Connect reader</button></form>
+      <form id="reading-key"><label>NVIDIA API key <input name="key" type="password" autocomplete="off" required></label><label class="check"><input type="checkbox" name="remember"> Remember on this PC</label><button>Connect reader</button></form>
       <p id="voice-status"></p>
-      <form id="key"><label>Gemini API key for this session <input name="key" type="password" autocomplete="off" required></label><button>Connect voice</button></form>
+      <form id="key"><label>Gemini API key <input name="key" type="password" autocomplete="off" required></label><label class="check"><input type="checkbox" name="remember"> Remember on this PC</label><button>Connect voice</button></form>
     </section>
     <section id="cloud-worker">
-      <h2>GitHub worker</h2>
+      <h2>Hosted production</h2>
+      <p>Queue a series in the hosted dashboard to run it while this PC is off.</p>
+      <p><a href="/cloud/">Open hosted queue</a> · <a href="https://github.com/Wabsa-kh/manhwa-recap-runner/actions" target="_blank" rel="noreferrer">GitHub run logs</a></p>
       <form id="hosted-run">
-        <label>Render worker <select name="backend"><option value="github">GitHub</option><option value="colab">Colab</option></select></label>
+        <div class="form-pair">
+          <label>Worker <select name="backend"><option value="auto">Automatic</option><option value="github">GitHub</option><option value="colab">Prefer Colab</option></select></label>
+          <label>Run <select name="phase"><option value="production">Full production</option><option value="download">Download chapters only</option></select></label>
+        </div>
         <button>Run hosted queue now</button>
       </form>
-      <p><a href="/cloud/">Open hosted queue</a> · <a href="https://github.com/Wabsa-kh/manhwa-recap-runner/actions" target="_blank" rel="noreferrer">GitHub run logs</a></p>
+      <div class="connections">
+        <div>
+          <h3>Google Drive and Colab</h3>
+          <form id="google-login">
+            <div class="form-pair">
+              <label>Service <select name="kind"><option value="drive">Google Drive</option><option value="colab">Google Colab</option></select></label>
+              <label>Account <select name="slot"><option value="primary">Primary</option><option value="2">Account 2</option><option value="3">Account 3</option></select></label>
+            </div>
+            <label class="check"><input type="checkbox" name="remote_login"> Sign in from another device</label>
+            <button>Start Google sign-in</button>
+          </form>
+          <p class="meta">Choose the Google account at the sign-in prompt. Remote sign-in shows the provider’s instructions in a new window.</p>
+        </div>
+        <div>
+          <h3>Install a connection</h3>
+          <form id="cloud-secret">
+            <div class="form-pair">
+              <label>Connection <select name="kind"><option value="drive">Encrypted Drive config</option><option value="colab">Colab OAuth file</option><option value="reader">NVIDIA API key</option><option value="voice">Gemini voice key</option><option value="supabase">Supabase server key</option><option value="youtube">YouTube OAuth file</option></select></label>
+              <label id="import-slot">Colab account <select name="slot"><option value="primary">Primary</option><option value="2">Account 2</option><option value="3">Account 3</option></select></label>
+            </div>
+            <label id="cloud-file">Private config file <input name="file" type="file" accept=".conf,.json,.txt"></label>
+            <label id="cloud-key" hidden>Private key <input name="key" type="password" autocomplete="off"></label>
+            <button>Save to GitHub secrets</button>
+          </form>
+        </div>
+        <div>
+          <h3>Production settings</h3>
+          <form id="cloud-settings">
+            <label>Setting <select name="name">
+              <option value="MANHWA_DRIVE_REMOTE">Default Drive remote</option>
+              <option value="MANHWA_SUPABASE_URL">Supabase project URL</option>
+              <option value="MANHWA_SUPABASE_OWNER_ID">Supabase dashboard user ID</option>
+              <option value="MANHWA_YOUTUBE_CHANNEL_ID">YouTube channel ID</option>
+              <option value="MANHWA_BACKEND">Preferred worker</option>
+              <option value="MANHWA_PRODUCTION_ENABLED">Daily production</option>
+              <option value="MANHWA_YOUTUBE_ENABLED">Private YouTube uploads</option>
+              <option value="MANHWA_UPLOAD_PARTS">Upload parts as well as full recaps</option>
+            </select></label>
+            <label>Value <input name="value" placeholder="manhwa:" required></label>
+            <button>Save setting</button>
+          </form>
+        </div>
+      </div>
+      <div class="cloud-check">
+        <button id="cloud-check" class="secondary">Check hosted readiness</button>
+        <div id="cloud-status" aria-live="polite"></div>
+      </div>
+      <p id="cloud-message" aria-live="polite"></p>
     </section>
   </main>
 </body>

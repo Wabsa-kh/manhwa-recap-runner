@@ -2,7 +2,8 @@
 param(
     [string]$Config = 'recap.toml',
     [switch]$EditConfig,
-    [switch]$Plan
+    [switch]$Plan,
+    [switch]$Dashboard
 )
 
 $ErrorActionPreference = 'Stop'
@@ -51,7 +52,7 @@ import importlib
 import importlib.metadata as metadata
 from pathlib import Path
 from pip._vendor.packaging.requirements import Requirement
-modules = {"Pillow": "PIL", "beautifulsoup4": "bs4"}
+modules = {"Pillow": "PIL", "beautifulsoup4": "bs4", "google-auth": "google.auth"}
 try:
     for line in Path("requirements.txt").read_text().splitlines():
         if line.strip() and not line.lstrip().startswith("#"):
@@ -76,7 +77,9 @@ if ($LASTEXITCODE -ne 0) {
     if ($LASTEXITCODE -ne 0) { throw 'Installing the project packages failed.' }
 }
 
-if ($Plan) {
+if ($Dashboard) {
+    & $pythonExe @pythonArgs -m recap.desktop
+} elseif ($Plan) {
     & $pythonExe @pythonArgs -m recap series --config $configFile --plan
 } else {
     & $pythonExe @pythonArgs -m recap.credentials run --config $configFile

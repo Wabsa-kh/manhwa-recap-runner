@@ -39,10 +39,14 @@ def main(argv=None):
     run.add_argument("--target-words", type=int, help="Approximate spoken-word budget for this video")
     run.add_argument("--previous-video", type=Path, help="Prior video folder for recap continuity")
     run.add_argument("--chapter-offset", type=int, default=0, help="Number of series chapters before the source folder")
+    run.add_argument("--ending", choices=("off", "next", "final"), default="final")
+    run.add_argument("--closing-message", help="Optional exact words for the separate closing segment.")
+    run.add_argument("--part", action="store_true", help="Produce a story-only volume for later assembly.")
     run.add_argument("--read-only", action="store_true", help="Checkpoint visual observations for a later complete video.")
     series = sub.add_parser("series", help="Download and edit the next configured chapters.")
     series.add_argument("--config", type=Path, default=Path("recap.toml"))
     series.add_argument("--plan", action="store_true")
+    series.add_argument("--download-only", action="store_true", help="Cache chapters without model access.")
     series.add_argument("--out", type=Path)
     series.add_argument("--until-done", action="store_true", help="Continue checkpointed local sessions to the configured last chapter.")
     series.add_argument("--combine", action="store_true", help="Join completed volumes into a full-length local MP4.")
@@ -55,7 +59,9 @@ def main(argv=None):
         os.environ["RECAP_NARRATION"] = "1"
     narrated = args.narrate or os.environ.get("RECAP_NARRATION") == "1"
     if args.command == "series":
-        from .jobs import run_series
+        from .jobs import prefetch, run_series
+        if args.download_only:
+            return prefetch(args.config, args.out)
         with args.config.open("rb") as file:
             wait_hours = float(tomllib.load(file).get("session", {}).get("max_quota_wait_hours", 6))
         if not 0 <= wait_hours <= 168:
@@ -91,6 +97,10 @@ def main(argv=None):
         observations.update(json.loads((out / "native-checks.json").read_text(encoding="utf-8")))
         manifest["picture_kinds"] = {i: r["kind"] for i, r in observations.items()}
         render(manifest, out / "ingest", story, out / "video", narrated=narrated)
+        if story.get("standalone") and story.get("ending", "off") != "off":
+            from .library import join
+            movie = out/"video"
+            join([movie/"recap.mp4", movie/"ending.mp4"], movie/"with-ending.mp4")
         write_readthrough(out, story, observations)
         from .inspector import write_inspector
         write_inspector(out, manifest, story, observations)
@@ -154,8 +164,15 @@ def main(argv=None):
             save_json(out / "ingest" / "manifest.json", manifest)
             story = write_story(client, manifest, obs, out, args.beats_per_chapter, outline, checked, notes,
                                 wpm=args.wpm, target_words=args.target_words, previous_video=args.previous_video)
+            story.update(direction="balanced", ending=args.ending, closing_message=args.closing_message,
+                         standalone=not args.part)
+            save_json(out / "story.json", story)
             save_json(out / "name-review.json", name_introduction_issues(outline, story["beats"], manifest))
             render(manifest, out / "ingest", story, out / "video", narrated=narrated)
+            if story["standalone"] and args.ending != "off":
+                from .library import join
+                movie = out/"video"
+                join([movie/"recap.mp4", movie/"ending.mp4"], movie/"with-ending.mp4")
             from .inspector import write_inspector
             write_inspector(out, manifest, story, obs)
             print(f"Recap complete. Files are in {out / 'video'}", flush=True)

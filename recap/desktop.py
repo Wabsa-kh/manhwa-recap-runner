@@ -14,14 +14,17 @@ from urllib.parse import urlsplit
 import uuid
 import webbrowser
 
+from .connections import SLOTS, gh, install, readiness, setting
+from .credentials import get_key, save_key
 from .jobs import _job_lock
+from .presentation import ending_line
 from .nim import save_json
 from .progress import read as progress_snapshot
 
 
 ROOT = Path(__file__).resolve().parent.parent
 ASSETS = ROOT / "dashboard"
-RUNNER_REPO = "Wabsa-kh/manhwa-recap-runner"
+VOICE_TARGET = "ManhwaRecap/Gemini"
 
 
 def saved_chapters(output):
@@ -45,8 +48,8 @@ class Queue:
         self.process = None
         self.current = None
         self.closing = False
-        self.gemini = os.environ.get("GEMINI_API_KEY", "")
-        self.nvidia = os.environ.get("NVIDIA_API_KEY", "")
+        self.gemini = get_key(VOICE_TARGET, "GEMINI_API_KEY")
+        self.nvidia = get_key()
         for job in self.jobs:
             if job["status"] == "Running":
                 job["status"] = "Paused"
@@ -74,6 +77,11 @@ class Queue:
         if not 1 <= first <= last <= 10000 or not 1<=minutes<=120:
             raise ValueError("Choose an ordered chapter range and a target of 1 to 120 minutes.")
         narrated = bool(data.get("narrate"))
+        closing = str(data.get("closing") or "").strip()
+        if len(closing) > 600:
+            raise ValueError("Use at most 600 characters for the closing message.")
+        if closing:
+            ending_line("final", closing)
         with self.ready:
             if narrated and not self.gemini:
                 raise ValueError("Add the Gemini key in Audio settings, or clear Generate narration.")
@@ -84,7 +92,7 @@ class Queue:
             job = {"id": uuid.uuid4().hex, "source": source, "mode": mode,
                    "label": str(data.get("title") or "").strip()[:150] or
                    (source_label if mode == "link" else Path(source).name),
-                   "first":first, "last":last, "minutes":minutes, "narrate":narrated, "status":"Queued"}
+                   "first":first, "last":last, "minutes":minutes, "narrate":narrated, "closing":closing, "status":"Queued"}
             self.jobs.append(job)
             self.save()
             self.ready.notify_all()
@@ -95,11 +103,14 @@ class Queue:
         cli = [sys.executable, "-m", "recap"]
         first = job.get("first",1)
         minutes = job.get("minutes",10)
+        closing = job.get("closing")
         if job["mode"] == "link":
             link = json.dumps(job["source"])
             config = folder/"recap.toml"
+            custom = f"closing_message = {json.dumps(closing, ensure_ascii=False)}\n" if closing else ""
             config.write_text(f"links = [{link}]\n[session]\nmax_quota_wait_hours = 0\n"
                               f"[video]\nwpm = 200\ntarget_minutes = {minutes}\n"
+                              f"max_chapters = 100\nwords_per_chapter = 230\nbeats_per_chapter = 10\n{custom}"
                               f"[source.{link}]\nfirst_chapter = {first}\nlast_chapter = {job['last']}\n",
                               encoding="utf8")
             args = ["series", "--config", str(config), "--out", str(folder/"output"),
@@ -111,6 +122,8 @@ class Queue:
                 raise ValueError("The local folder does not contain the full selected chapter range.")
             args = ["run", "--source", job["source"], "--out", str(folder/"output"), "--wpm", "200",
                     "--target-words",str(round(minutes*200)),"--chapters",*map(str,range(first,last+1))]
+        if closing and job["mode"] == "folder":
+            args += ["--closing-message", closing]
         return cli + args + (["--narrate"] if job["narrate"] else [])
 
     def work(self):
@@ -126,6 +139,8 @@ class Queue:
                 log = self.root/job["id"]/"worker.log"
                 log.parent.mkdir(exist_ok=True)
                 try:
+                    if not self.nvidia:
+                        raise ValueError("Connect the NVIDIA reading and writing key, then resume.")
                     env = {**os.environ, "GEMINI_API_KEY": self.gemini, "PYTHONUNBUFFERED": "1",
                            **({"NVIDIA_API_KEY":self.nvidia} if self.nvidia else {}),
                            "RECAP_PROGRESS_FILE": str(log.parent/"progress.json"),
@@ -193,7 +208,14 @@ class Queue:
                                 or int((route/"output/video/recap.mp4").is_file()))
                 chapters = saved_chapters(route/"output")
                 manifest = progress_snapshot(route/"output/ingest/manifest.json")
-                row["chapters"] = len(chapters) or len(manifest.get("chapters",[]))
+                row["chapters"] = len(chapters) or (
+                    len(manifest.get("chapters", [])) if row["parts"] else 0)
+                if job["mode"] == "folder" and manifest.get("chapters"):
+                    row["ingested"] = len(manifest["chapters"])
+                receipts = [progress_snapshot(path) for path in (route/"output/sources").glob("*/downloaded.json")]
+                row["source_chapters"] = max(row["chapters"], row.get("ingested", 0),
+                                             sum(len(receipt) for receipt in receipts))
+                row["source_pages"] = sum(sum(receipt.values()) for receipt in receipts)
                 log = self.root/job["id"]/"worker.log"
                 if log.is_file():
                     with log.open("rb") as f:
@@ -212,6 +234,8 @@ class Queue:
             movies = list((ROOT/"runs").glob("*/video/recap.mp4"))
             movies += list(self.root.glob("*/output/**/full-recap.mp4"))
             movies += list(self.root.glob("*/output/video/recap.mp4"))
+            movies = [movie.with_name("with-ending.mp4")
+                      if movie.with_name("with-ending.mp4").is_file() else movie for movie in movies]
             for movie in sorted(movies, key=lambda p: p.stat().st_mtime, reverse=True):
                 if not movie.resolve().is_relative_to(ROOT):
                     continue
@@ -266,7 +290,7 @@ def handler(queue, control):
                 return self.send_error(403)
             try:
                 size = int(self.headers.get("Content-Length", "0"))
-                if not 0 < size <= 16384:
+                if not 0 < size <= 180000:
                     raise ValueError("Invalid request size.")
                 data = json.loads(self.rfile.read(size))
                 if self.path == "/api/queue":
@@ -278,10 +302,30 @@ def handler(queue, control):
                     if not re.fullmatch(r"[A-Za-z0-9_-]{20,200}", key):
                         raise ValueError("Enter the provider API key.")
                     with queue.ready:
+                        if data.get("remember") and os.name == "nt":
+                            if self.path=="/api/voice":
+                                save_key(key, VOICE_TARGET)
+                            else:
+                                save_key(key)
                         if self.path=="/api/voice":
                             queue.gemini = key
                         else:
                             queue.nvidia = key
+                elif self.path == "/api/cloud-status":
+                    return self.reply(readiness())
+                elif self.path == "/api/cloud-secret":
+                    install(data["kind"],data["content"],data.get("slot","primary"))
+                elif self.path == "/api/cloud-settings":
+                    setting(data["name"],data["value"])
+                elif self.path == "/api/google-login":
+                    kind, slot = data["kind"], data["slot"]
+                    if os.name != "nt" or kind not in {"drive","colab"} or slot not in SLOTS:
+                        raise ValueError("Choose a Windows Google login and a valid account slot.")
+                    command = [sys.executable,"-m","recap.connections",kind,slot]
+                    if data.get("remote_login"):
+                        command.append("--remote-login")
+                    # This console is interactive and carries the provider's sign-in prompts.
+                    subprocess.Popen(command,cwd=ROOT,creationflags=subprocess.CREATE_NEW_CONSOLE)
                 elif self.path == "/api/open":
                     matches = {item["file"] for item in queue.summary()["library"]}
                     if data["file"] not in matches:
@@ -293,16 +337,11 @@ def handler(queue, control):
                         webbrowser.open(movie.as_uri())
                 elif self.path == "/api/hosted-run":
                     backend = data.get("backend")
-                    if backend not in {"github", "colab"}:
-                        raise ValueError("Choose GitHub or Colab.")
-                    try:
-                        result = subprocess.run(["gh","workflow","run","production.yml","--repo",RUNNER_REPO,
-                                                 "--ref","main","-f",f"backend={backend}"],
-                                                capture_output=True,timeout=20)
-                    except (OSError,subprocess.TimeoutExpired) as exc:
-                        raise ValueError("GitHub CLI was unavailable. Check your local sign-in.") from exc
-                    if result.returncode:
-                        raise ValueError("GitHub did not accept the run. Check your GitHub CLI sign-in.")
+                    phase = data.get("phase","production")
+                    if backend not in {"auto","github","colab"} or phase not in {"production","download"}:
+                        raise ValueError("Choose a worker and a valid production stage.")
+                    gh(["workflow","run","production.yml","--ref","main","-f",f"backend={backend}",
+                        "-f",f"phase={phase}"])
                 else:
                     return self.send_error(404)
             except (KeyError, TypeError, ValueError, OSError) as exc:
@@ -314,7 +353,7 @@ def handler(queue, control):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--port", type=int, default=8771)
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
     root = ROOT/"runs"/"desktop"

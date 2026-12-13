@@ -25,8 +25,11 @@ def main():
     headers = {"apikey": secret}
     run_id = f"{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
     if status == "claim":
-        response = requests.post(url+"/rest/v1/rpc/claim_production",headers=headers,
-                                 json={"owner":owner,"worker":run_id},timeout=15)
+        args = {"owner":owner, "worker":run_id}
+        response = requests.post(url+"/rest/v1/rpc/claim_production_on_drive",headers=headers,
+                                 json={**args,"default_remote":os.environ["DRIVE_REMOTE"]},timeout=15)
+        if response.status_code == 404:
+            response = requests.post(url+"/rest/v1/rpc/claim_production",headers=headers,json=args,timeout=15)
         response.raise_for_status()
         rows = response.json()
         if rows:
@@ -35,10 +38,15 @@ def main():
             quoted = json.dumps(job["series_url"])
             template = template.replace('"https://example.org/replace-with-your-series"', quoted)
             template = template.replace("target_minutes = 10",f"target_minutes = {int(job['target_minutes'])}",1)
+            if job.get("closing_message"):
+                closing = json.dumps(job["closing_message"], ensure_ascii=False)
+                template = template.replace("[video]", "[video]\nclosing_message = "+closing, 1)
             title = json.dumps(job.get("title") or "Full story",ensure_ascii=False)
             Path(sys.argv[2]).write_text(template + f"\nfirst_chapter = {int(job['first_chapter'])}\n"
                                          f"last_chapter = {int(job['last_chapter'])}\n"
                                          f"\n[release]\ntitle = {title}\n", encoding="utf8")
+            if job.get("storage_remote"):
+                Path(sys.argv[2]).with_name("storage-remote").write_text(job["storage_remote"],encoding="ascii")
             print(job["id"])
         return
     queue_id = os.getenv("QUEUE_ID", "")

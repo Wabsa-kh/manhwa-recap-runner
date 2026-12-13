@@ -12,7 +12,7 @@ workers = 3
 wpm = 200
 target_minutes = 10
 words_per_chapter = 230
-max_chapters = 10
+max_chapters = 100
 beats_per_chapter = 10
 reading = "native"
 

@@ -36,3 +36,12 @@ class LibraryTest(unittest.TestCase):
             self.assertEqual((movie.parent/"script.md").read_text(), "1\n\n2")
             original = movie.stat().st_mtime_ns
             self.assertEqual(assemble(config)[0].stat().st_mtime_ns, original)
+            for row in rows:
+                d = out/"videos"/key/row["volume"]/"video"
+                (d/"ending.mp4").write_bytes((d/"recap.mp4").read_bytes())
+                row["catalog_end"] = 2
+            (checkpoint/"volumes.json").write_text(json.dumps(rows), encoding="utf-8")
+            movie, = assemble(config)
+            frames = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries",
+                                              "stream=nb_frames", "-of", "csv=p=0", str(movie)])
+            self.assertEqual(int(frames), 36)
