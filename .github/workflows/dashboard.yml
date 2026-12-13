@@ -27,7 +27,8 @@ jobs:
       - name: Stage the hosted queue
         run: |
           mkdir -p pages
-          cp dashboard/index.html dashboard/dashboard.js dashboard/style.css pages/
+          sed 's/<html lang="en">/<html lang="en" data-mode="hosted">/' dashboard/local.html > pages/index.html
+          cp dashboard/local.js dashboard/local.css pages/
       - uses: actions/upload-pages-artifact@v4
         with:
           path: pages

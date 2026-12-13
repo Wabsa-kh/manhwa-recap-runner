@@ -1,6 +1,6 @@
 # Separate Manhwa production
 
-This version keeps the production code and dashboard public. Comic files, model output, run logs, and checkpoints go to the project's encrypted Drive folder. The dashboard reads queue and run summaries through Supabase Auth.
+This version keeps the production code and dashboard public. Comic files, model output, run logs, and checkpoints go to the project's encrypted Drive folder. The dashboard reads queue and run summaries through Supabase Auth. The hosted page uses the same dashboard layout. It operates on the GitHub queue and leaves local account setup and video playback to the Windows app.
 
 ## Connect accounts
 

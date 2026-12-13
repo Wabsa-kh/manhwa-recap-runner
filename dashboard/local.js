@@ -1,4 +1,6 @@
 const $ = id => document.getElementById(id);
+const hostedOnly = document.documentElement.dataset.mode==='hosted';
+const actionsUrl = 'https://github.com/Wabsa-kh/manhwa-recap-runner/actions/workflows/production.yml';
 const tracks = [
   ['download','Downloads'], ['read','Page reading'], ['write','Script'], ['narrate','Narration'],
   ['render','Renders'], ['assemble','Videos'], ['upload','Private uploads'],
@@ -117,6 +119,13 @@ async function getHosted() {
   });
 }
 async function refresh(force=false) {
+  if (hostedOnly) {
+    $('connection').textContent = session?'Hosted queue connected':'Connect the hosted queue in Usage';
+    $('logout-hosted').hidden = !session;
+    $('show-hosted-login').textContent = session?'Change hosted account':'Connect hosted queue';
+    render();
+    return;
+  }
   if (loading) return;
   loading = true;
   try {
@@ -149,6 +158,10 @@ async function refreshHosted(force=false) {
       hosted = await getHosted();
       render();
     } catch (error) { $('message').textContent = error.message; }
+  }
+  if (hostedOnly) {
+    $('hosted-runs').textContent = 'Run status and logs are available in GitHub Actions.';
+    return;
   }
   if (!control || (runsChecked && !force && document.hidden)) return;
   try {
@@ -309,14 +322,22 @@ $('show-archive').onchange = () => render();
 $('project-search').oninput = () => { if(view!=='library') showView('library'); else render(); };
 $('refresh-now').onclick = () => { refresh(true); refreshHosted(true); };
 $('pause').onclick = () => perform(async()=>{await request('/api/queue-hold',{paused:!local.paused});await refresh(true);});
-$('check-accounts').onclick = () => {showView('usage');$('cloud-check').click();};
+$('check-accounts').onclick = () => {showView('usage');if(!hostedOnly)$('cloud-check').click();};
 $('open-intake').onclick = () => {
-  $('job').elements.queue.value = session?'hosted':'local';
+  if (hostedOnly && !session) {
+    $('show-hosted-login').click();
+    return;
+  }
+  $('job').elements.queue.value = session || hostedOnly?'hosted':'local';
   syncIntake();
   $('intake-message').textContent = '';
   $('intake').showModal();
 };
-$('run-now').onclick = () => {$('run-message').textContent='';$('run-dialog').showModal();};
+$('run-now').onclick = () => {
+  if (hostedOnly) { window.open(actionsUrl,'_blank','noopener,noreferrer'); return; }
+  $('run-message').textContent='';
+  $('run-dialog').showModal();
+};
 function syncIntake() {
   const form = $('job').elements;
   const cloud = form.queue.value==='hosted';
@@ -460,18 +481,23 @@ $('cloud-check').onclick = () => perform(async()=>{
   entries('cloud-status',flags,([label,ready])=>card(label,ready?'Configured':'Needs setup','row'));
 },'cloud-message');
 async function refreshUsage() {
-  if (!control) return;
-  await perform(async()=>{
+  entries('models',[
+    ['Page reading','NVIDIA Nemotron Nano Omni'],['Script and continuity','NVIDIA Nemotron Ultra'],
+    ['Narration','Gemini 3.8 Flash TTS · Charon'],
+  ],([stage,model])=>card(stage,model,'row'));
+  if (!hostedOnly && control) await perform(async()=>{
     const counts = await request('/api/usage');
     entries('monthly',counts,row=>card(row.model,row.requests+' unique saved responses · '+row.input+' in / '+row.output+' out','row'),
       'No validated local NVIDIA responses saved this month.');
-    entries('models',[
-      ['Page reading','NVIDIA Nemotron Nano Omni'],['Script and continuity','NVIDIA Nemotron Ultra'],
-      ['Narration','Gemini 3.8 Flash TTS · Charon'],
-    ],([stage,model])=>card(stage,model,'row'));
   });
+}
+if (hostedOnly) {
+  document.querySelectorAll('[data-local-only]').forEach(el=>{el.hidden=true});
+  $('hosted-account-help').hidden = false;
+  const form = $('job').elements;
+  form.queue.querySelector('option[value="local"]').remove();
 }
 await refresh();
 refreshHosted();
-setInterval(()=>{if(!document.hidden) refresh();},3000);
+if (!hostedOnly) setInterval(()=>{if(!document.hidden) refresh();},3000);
 setInterval(()=>{if(!document.hidden) refreshHosted();},45000);

@@ -3,8 +3,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Manhwa Recap Studio</title>
-<link rel="stylesheet" href="/local.css">
-<script src="/local.js" type="module"></script>
+<link rel="stylesheet" href="./local.css">
+<script src="./local.js" type="module"></script>
 <aside class="sidebar">
  <div class="brand"><span class="mark" aria-hidden="true">M</span>Manhwa Studio</div>
  <nav class="nav" aria-label="Studio views">
@@ -60,7 +60,7 @@
 <div id="view-activity" class="stack" hidden>
  <div class="view-title"><h1>Activity</h1><p class="note">Check what’s running, pause work, or inspect a failure.</p></div>
  <div class="cards">
-  <section class="panel"><h2>Production stages</h2><div class="actions"><button id="pause" type="button">Pause local queue</button><button id="check-accounts">Check accounts</button></div><div id="stage-activity"></div></section>
+  <section class="panel"><h2>Production stages</h2><div class="actions"><button id="pause" type="button" data-local-only>Pause local queue</button><button id="check-accounts">Check accounts</button></div><div id="stage-activity"></div></section>
   <section class="panel"><h2>Recent tasks</h2><label>Status<select id="recent-filter"><option value="">All tasks</option><option>Running</option><option>Queued</option><option>Paused</option><option>Needs attention</option><option>Completed</option></select></label><div id="tasks" class="scroll"></div></section>
  </div>
  <div class="cards">
@@ -71,18 +71,18 @@
 <div id="view-usage" class="stack" hidden>
  <div class="view-title"><h1>Usage</h1><p class="note">Model requests and connected resources.</p></div>
  <div class="cards">
-  <section class="panel"><h2>Monthly model usage</h2><div id="monthly"></div></section>
+  <section class="panel" data-local-only><h2>Monthly model usage</h2><div id="monthly"></div></section>
   <section class="panel"><h2>Connected models</h2><div id="models"></div></section>
  </div>
  <div class="cards">
-  <section class="panel"><h2>Local connections</h2>      <p id="reading-status"></p>
+  <section class="panel" data-local-only><h2>Local connections</h2>      <p id="reading-status"></p>
       <form id="reading-key"><label>NVIDIA API key <input name="key" type="password" autocomplete="off" required></label><label class="check"><input type="checkbox" name="remember"> Remember on this PC</label><button>Connect reader</button></form>
       <p id="voice-status"></p>
       <form id="key"><label>Gemini API key <input name="key" type="password" autocomplete="off" required></label><label class="check"><input type="checkbox" name="remember"> Remember on this PC</label><button>Connect voice</button></form>
 </section>
-  <section class="panel"><h2>Production accounts</h2><div class="actions"><button id="cloud-check" type="button">Check hosted readiness</button><button id="show-hosted-login" type="button">Connect hosted queue</button><button id="logout-hosted" type="button" hidden>Sign out</button></div><div id="cloud-status" aria-live="polite"></div><p id="cloud-message" role="status"></p></section>
+  <section class="panel"><h2>Production accounts</h2><div class="actions"><button id="cloud-check" type="button" data-local-only>Check hosted readiness</button><button id="show-hosted-login" type="button">Connect hosted queue</button><button id="logout-hosted" type="button" hidden>Sign out</button></div><div id="cloud-status" aria-live="polite"></div><p id="hosted-account-help" class="note" hidden>Use the Windows dashboard to add Drive, Colab and provider credentials.</p><p id="cloud-message" role="status"></p></section>
  </div>
-       <div class="cards" id="connection-panels">
+       <div class="cards" id="connection-panels" data-local-only>
         <section class="panel">
           <h3>Google Drive and Colab</h3>
           <form id="google-login">
