@@ -46,8 +46,10 @@ jobs:
           if ! rclone copyto "$state/output/.production-progress.json" "$scratch/progress" 2>/dev/null; then
             rclone copyto "$legacy/output/.production-progress.json" "$scratch/progress" 2>/dev/null || true
           fi
-          rclone copyto "$legacy/logs/$TESTING_RUN-1.txt" "$scratch/log" 2>/dev/null ||
-            rclone copyto "$state/logs/$TESTING_RUN-1.txt" "$scratch/log" 2>/dev/null || true
+          rclone copyto "$state/logs/$TESTING_RUN-1.txt" "$scratch/log" 2>/dev/null || true
+          if [[ ! -s "$scratch/log" ]]; then
+            rclone copyto "$legacy/logs/$TESTING_RUN-1.txt" "$scratch/log" 2>/dev/null || true
+          fi
           python - "$scratch" <<'PY'
           import json
           import re
@@ -83,10 +85,12 @@ jobs:
                   r"\b(Google|Gemini) ([a-z-]{1,24}) returned HTTP ([1-5][0-9]{2})\b", log
               ))):
                   print(f"{family} {stage} returned HTTP {status}.")
-              for error in ("SplitInput", "InvalidOutput", "TemporaryServiceLimit", "AttributeError", "TypeError",
+              for error in ("SplitInput", "InvalidOutput", "TemporaryServiceLimit", "AttributeError", "TypeError", "RuntimeError",
                             "KeyError", "ValueError", "FileNotFoundError", "AssertionError"):
                   if re.search(rf"(?m)^[\w.]*\b{error}:", log):
                       print(f"Worker recorded {error}.")
+              for file, line, function in re.findall(r'/recap/([a-z_]+\.py)", line (\d+), in ([\w<>]+)', log)[-10:]:
+                  print(f"Trace: {file}:{line} {function}")
           else:
               print("The worker has not published its final diagnostic log yet.")
           PY
