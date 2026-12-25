@@ -1,5 +1,6 @@
 """Gemini vision, writing and speech with a process-wide credential pool."""
 
+from copy import deepcopy
 import hashlib
 import json
 import os
@@ -55,6 +56,21 @@ DRAFT_SCHEMA = {
     },
     "required": ["beats", "memory"],
 }
+
+
+def draft_schema(content):
+    try:
+        rows = json.loads(content)["current_evidence"]
+    except (ValueError, TypeError, KeyError):
+        return DRAFT_SCHEMA
+    schema = deepcopy(DRAFT_SCHEMA)
+    ids = [row["id"] for row in rows]
+    pictures = [row["id"] for row in rows if row["usable_picture"]]
+    for group in schema["properties"].values():
+        group["items"]["properties"]["refs"] = {"type": "array", "items": {"type": "string", "enum": ids}}
+    if pictures:
+        schema["properties"]["beats"]["items"]["properties"]["id"] = {"type": "string", "enum": pictures}
+    return schema
 
 
 def keys():
@@ -147,7 +163,7 @@ class Gemini:
         if stage in {"vision", "verify"}:
             body["generationConfig"]["responseJsonSchema"] = EVIDENCE_SCHEMA
         elif stage == "draft-scene":
-            body["generationConfig"]["responseJsonSchema"] = DRAFT_SCHEMA
+            body["generationConfig"]["responseJsonSchema"] = draft_schema(messages[-1]["content"])
         started = time.monotonic()
         active_model = model
         retry_delays = iter((3, 12)) if stage == "draft-scene" else iter(())

@@ -2,12 +2,21 @@ import json
 import unittest
 from unittest.mock import Mock, patch
 
-from recap.google import DRAFT_SCHEMA, Gemini, OMNI, ULTRA
+from recap.google import DRAFT_SCHEMA, Gemini, OMNI, ULTRA, draft_schema
 from recap.nim import TemporaryServiceLimit
 from recap.story import draft_scenes
 
 
 class SceneDraftTest(unittest.TestCase):
+    def test_draft_schema_limits_picture_and_reference_ids(self):
+        schema = draft_schema(json.dumps({"current_evidence": [
+            {"id": "panel", "usable_picture": True}, {"id": "caption", "usable_picture": False},
+        ]}))
+        beat = schema["properties"]["beats"]["items"]["properties"]
+        self.assertEqual(beat["id"]["enum"], ["panel"])
+        self.assertEqual(beat["refs"]["items"]["enum"], ["panel", "caption"])
+        self.assertNotIn("enum", DRAFT_SCHEMA["properties"]["beats"]["items"]["properties"]["id"])
+
     def test_sections_keep_chronology_and_carry_a_spoken_bridge(self):
         rows = [{"id": f"s{i:02}", "picture_key": f"art{i:02}", "usable_picture": True}
                 for i in range(40)]
