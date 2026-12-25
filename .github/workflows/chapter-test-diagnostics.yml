@@ -1,0 +1,84 @@
+name: Chapter test diagnostics
+
+on:
+  workflow_dispatch:
+    inputs:
+      testing_run:
+        description: GitHub run ID of the chapter test
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Summarize private chapter test progress
+        env:
+          TESTING_RUN: ${{ inputs.testing_run }}
+          STORAGE_BACKEND: blomp
+          BLOMP_BUCKET: ${{ secrets.MANHWA_BLOMP_BUCKET }}
+          BLOMP_ACCESS_KEY_ID: ${{ secrets.MANHWA_BLOMP_ACCESS_KEY_ID }}
+          BLOMP_SECRET_ACCESS_KEY: ${{ secrets.MANHWA_BLOMP_SECRET_ACCESS_KEY }}
+          BLOMP_CRYPT_PASSWORD: ${{ secrets.MANHWA_BLOMP_CRYPT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [[ "$TESTING_RUN" =~ ^[0-9]+$ ]]
+          umask 077
+          if ! command -v rclone >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y rclone
+          fi
+          scratch=$(mktemp -d)
+          trap 'rm -rf -- "$scratch"' EXIT
+          export RCLONE_CONFIG="$scratch/rclone.conf"
+          python .github/scripts/configure_storage.py "$RCLONE_CONFIG"
+          unset BLOMP_ACCESS_KEY_ID BLOMP_SECRET_ACCESS_KEY BLOMP_CRYPT_PASSWORD
+          state="manhwa-blomp:manhwa-production/smoke/$TESTING_RUN"
+          legacy="$state-1"
+          if ! rclone copyto "$state/output/.production-progress.json" "$scratch/progress" 2>/dev/null; then
+            rclone copyto "$legacy/output/.production-progress.json" "$scratch/progress" 2>/dev/null || true
+          fi
+          rclone copyto "$legacy/logs/$TESTING_RUN-1.txt" "$scratch/log" 2>/dev/null ||
+            rclone copyto "$state/logs/$TESTING_RUN-1.txt" "$scratch/log" 2>/dev/null || true
+          python - "$scratch" <<'PY'
+          import json
+          import re
+          import sys
+          from pathlib import Path
+
+          scratch = Path(sys.argv[1])
+          if (scratch / "progress").is_file():
+              progress = json.loads((scratch / "progress").read_text(encoding="utf8"))
+              stage = progress.get("stage")
+              if stage in {"download", "read", "write", "narrate", "render", "assemble", "upload"}:
+                  counts = progress.get("stages", {}).get(stage, {})
+                  current, total = counts.get("current"), counts.get("total")
+                  suffix = f" ({current}/{total})" if type(current) is int and type(total) is int else ""
+                  print(f"Last saved stage: {stage}{suffix}.")
+          else:
+              print("The worker has not published a stage snapshot yet.")
+          if (scratch / "log").is_file():
+              log = (scratch / "log").read_text(encoding="utf8", errors="replace")
+              categories = {
+                  "Source access was denied": r"weebcentral\.com returned HTTP 403",
+                  "NVIDIA reported rate limits": r"NVIDIA requested a pause|NVIDIA returned HTTP 429",
+                  "NVIDIA reported a network timeout": r"ReadTimeout|ConnectTimeout|queued request timed out",
+                  "Gemini requested a quota retry": r"Gemini requested a retry|Gemini.{0,60}(?:quota|429)",
+                  "A model output failed validation": r"response validation|InvalidOutput",
+                  "The video encoder reported an error": r"Error encoding|Error reinitializing filters|Conversion failed",
+              }
+              for label, pattern in categories.items():
+                  count = len(re.findall(pattern, log, re.IGNORECASE))
+                  if count:
+                      print(f"{label}: {count} log entries.")
+          else:
+              print("The worker has not published its final diagnostic log yet.")
+          PY
