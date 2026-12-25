@@ -96,6 +96,18 @@ if [[ "$smoke" == 1 && -n "${RESUME_SMOKE_RUN:-}" ]]; then
         rclone copy "$path/output" "$prod/output" --ignore-existing
     done
     rm -f -- "$prod/output/smoke-verification.json"
+    # Pre-fingerprint tests recorded ephemeral runner paths. The smoke config
+    # always selects Chapter 1, and requests still verify their cached inputs.
+    python - "$prod/output/checkpoint" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+for active in Path(sys.argv[1]).glob("*/active-volume.json"):
+    record = json.loads(active.read_text(encoding="utf8"))
+    if any(row.get("url", "").startswith("file:") for row in record.get("chapters", [])):
+        active.unlink()
+PY
     echo "Restored available work from the earlier chapter test."
 fi
 python .github/scripts/production_status.py running

@@ -140,8 +140,16 @@ def _groups(chapters, size):
 
 def _public_id(chapter):
     # Expiring download query strings are unnecessary in a durable receipt.
-    return {"ordinal": chapter.ordinal, "name": chapter.name,
-            "url": (chapter.url or "").split("?", 1)[0]}
+    location = (chapter.url or "").split("?", 1)[0]
+    if location.startswith("file:"):
+        import hashlib
+
+        identity = hashlib.sha256()
+        for path in chapter.files:
+            with path.open("rb") as image:
+                identity.update(hashlib.file_digest(image, "sha256").digest())
+        location = "local-sha256:" + identity.hexdigest()
+    return {"ordinal": chapter.ordinal, "name": chapter.name, "url": location}
 
 
 def run_series(config_path, *, plan_only=False, output_override=None):
