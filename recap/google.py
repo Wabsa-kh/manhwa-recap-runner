@@ -7,7 +7,6 @@ import re
 import threading
 import time
 from pathlib import Path
-from urllib.parse import unquote_to_bytes
 
 import requests
 
@@ -20,6 +19,17 @@ ULTRA = os.getenv("MANHWA_GOOGLE_WRITER", "gemini-3.8-flash")
 BASE = "https://generativelanguage.googleapis.com/v1beta"
 _lock = threading.Lock()
 _available = {}
+EVIDENCE_FIELDS = ("id", "kind", "event", "cue", "art", "uncertain")
+EVIDENCE_SCHEMA = {
+    "type": "object",
+    "properties": {"items": {"type": "array", "items": {
+        "type": "object",
+        "properties": {**{field: {"type": "string"} for field in EVIDENCE_FIELDS},
+                       "kind": {"type": "string", "enum": ["story", "paratext", "empty"]}},
+        "required": list(EVIDENCE_FIELDS),
+    }}},
+    "required": ["items"],
+}
 
 
 def keys():
@@ -94,7 +104,7 @@ class Gemini:
                         prefix, _, data = uri.partition(",")
                         if prefix not in {"data:image/jpeg;base64", "data:image/png;base64", "data:image/webp;base64"} or not data:
                             raise ValueError("Gemini evidence requires inline image bytes.")
-                        parts.append({"inlineData": {"mimeType": prefix[5:-7], "data": unquote_to_bytes(data).decode("ascii")}})
+                        parts.append({"inlineData": {"mimeType": prefix[5:-7], "data": data}})
         body = {"contents": [{"role": "user", "parts": parts}],
                 "generationConfig": {"temperature": 0.25, "maxOutputTokens": tokens + 1024,
                                      "responseMimeType": "application/json",
@@ -108,6 +118,8 @@ class Gemini:
             check(saved["result"])
             self.calls.append({"stage": stage, "model": model, "cached": True, "seconds": 0, "attempts": 0, "usage": {}})
             return saved["result"]
+        if stage in {"vision", "verify"}:
+            body["generationConfig"]["responseJsonSchema"] = EVIDENCE_SCHEMA
         started = time.monotonic()
         for attempt in range(min(3, format_attempts)):
             response = post(f"/models/{model}:generateContent", model, body, (10, 85))
@@ -127,6 +139,7 @@ class Gemini:
                     raise SplitInput("The Gemini result could not be matched to the images.") from error
                 if attempt + 1 >= min(3, format_attempts):
                     raise InvalidOutput(str(error)) from error
+                note(f"Google response did not match the {stage} format. Retrying validation.")
                 body["contents"][0]["parts"] = [*parts, {"text": f"Return the complete JSON and correct this issue: {str(error)[:220]}"}]
                 continue
             meta = answer.get("usageMetadata", {})
