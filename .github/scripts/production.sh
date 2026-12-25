@@ -45,7 +45,7 @@ if [[ "${PHASE:-production}" == smoke ]]; then
     export PHASE=production BACKEND=github MANHWA_YOUTUBE_ENABLED=0
     unset SUPABASE_URL SUPABASE_SECRET_KEY SUPABASE_OWNER_ID
     [[ "$base" == manhwa-blomp: && "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
-    state="${base}manhwa-production/smoke/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+    state="${base}manhwa-production/smoke/$GITHUB_RUN_ID"
     python .github/scripts/blomp_smoke.py config "$prod/recap.toml"
     QUEUE_ID=""
 else

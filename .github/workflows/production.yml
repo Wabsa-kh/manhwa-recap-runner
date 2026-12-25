@@ -98,7 +98,7 @@ jobs:
           export RCLONE_CONFIG="$scratch/rclone.conf"
           python .github/scripts/configure_storage.py "$RCLONE_CONFIG"
           unset BLOMP_ACCESS_KEY_ID BLOMP_SECRET_ACCESS_KEY BLOMP_CRYPT_PASSWORD
-          rclone copy "manhwa-blomp:manhwa-production/smoke/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/output" "$scratch/restored" --include '/library/*/full-recap.mp4' --include '/library/*/assembly.json' --include '/checkpoint/*/volumes.json' --include '/smoke-verification.json'
+          rclone copy "manhwa-blomp:manhwa-production/smoke/$GITHUB_RUN_ID/output" "$scratch/restored" --include '/library/*/full-recap.mp4' --include '/library/*/assembly.json' --include '/checkpoint/*/volumes.json' --include '/smoke-verification.json'
           python .github/scripts/blomp_smoke.py verify "$scratch/restored"
 
   start-production:
