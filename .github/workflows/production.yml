@@ -24,7 +24,7 @@ on:
       smoke_writer:
         description: Gemini writer for the Chapter 1 review
         type: choice
-        options: [flash, hydrogen]
+        options: [flash, hydrogen, flash-lite]
         default: flash
   schedule:
     - cron: '17 8 * * *'
@@ -58,7 +58,7 @@ jobs:
           BACKEND: ${{ inputs.backend || vars.MANHWA_BACKEND || 'auto' }}
           PHASE: ${{ inputs.phase || 'production' }}
           RESUME_SMOKE_RUN: ${{ inputs.resume_smoke_run }}
-          MANHWA_GOOGLE_WRITER: ${{ inputs.phase == 'smoke' && inputs.smoke_writer == 'hydrogen' && 'gemini-4-hydrogen' || 'gemini-3.8-flash' }}
+          MANHWA_GOOGLE_WRITER: ${{ inputs.phase == 'smoke' && (inputs.smoke_writer == 'hydrogen' && 'gemini-4-hydrogen' || inputs.smoke_writer == 'flash-lite' && 'gemini-3.5-flash-lite') || 'gemini-3.8-flash' }}
           STORAGE_BACKEND: ${{ inputs.phase == 'smoke' && 'blomp' || vars.MANHWA_STORAGE_BACKEND || 'drive' }}
           BLOMP_BUCKET: ${{ secrets.MANHWA_BLOMP_BUCKET || vars.MANHWA_BLOMP_BUCKET }}
           BLOMP_ACCESS_KEY_ID: ${{ secrets.MANHWA_BLOMP_ACCESS_KEY_ID }}
