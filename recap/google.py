@@ -121,8 +121,23 @@ class Gemini:
         if stage in {"vision", "verify"}:
             body["generationConfig"]["responseJsonSchema"] = EVIDENCE_SCHEMA
         started = time.monotonic()
+        retry_delays = iter((3, 12)) if stage == "draft-scene" else iter(())
         for attempt in range(min(3, format_attempts)):
-            response = post(f"/models/{model}:generateContent", model, body, (10, 85))
+            while True:
+                try:
+                    response = post(f"/models/{model}:generateContent", model, body, (10, 55 if stage == "draft-scene" else 85))
+                except TemporaryServiceLimit:
+                    delay = next(retry_delays, None)
+                    if delay is None:
+                        raise
+                else:
+                    if response.status_code not in {408, 500, 502, 503, 504}:
+                        break
+                    delay = next(retry_delays, None)
+                    if delay is None:
+                        break
+                note(f"Google {stage} service interruption. Retrying this scene in {delay} seconds.")
+                time.sleep(delay)
             if response.status_code == 413 and can_split:
                 raise SplitInput("Google requested a smaller image payload.")
             if response.status_code in {408, 500, 502, 503, 504}:

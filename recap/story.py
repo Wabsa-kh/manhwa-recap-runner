@@ -12,6 +12,63 @@ def packed(obj):
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
 
 
+def draft_scenes(client, context, instructions, target, chapter_words, check):
+    """Draft consecutive scenes with independently cached, source-checked responses."""
+    evidence = context["current_evidence"]
+    first_positions = {}
+    for i, row in enumerate(evidence):
+        if row["usable_picture"]:
+            first_positions.setdefault(row["picture_key"], i)
+    positions = list(first_positions.values())
+    count = min(len(positions), (target + 2) // 3, (len(evidence) + 15) // 16)
+    if count <= 1:
+        return client.ask("draft", ULTRA, [{"role": "system", "content": instructions},
+                          {"role": "user", "content": packed(context)}], check, tokens=2200)
+
+    limits = [0, *[positions[i * len(positions) // count] for i in range(1, count)], len(evidence)]
+    draft = {key: [] for key in ("beats", "memory", "open_threads", "resolved_threads")}
+    used_keys = set()
+    for index, (start, end) in enumerate(zip(limits, limits[1:])):
+        rows = [{**row, "usable_picture": row["usable_picture"] and row["picture_key"] not in used_keys}
+                for row in evidence[start:end]]
+        ids = {row["id"] for row in rows}
+        pictures = {row["id"]: row["picture_key"] for row in rows if row["usable_picture"]}
+        budget = (index + 1) * target // count - index * target // count
+        previous = [beat["line"] for beat in draft["beats"][-2:]]
+        scoped = {**context, "current_evidence": rows,
+                  "provisional_arc": [item for item in context["provisional_arc"] if set(item["refs"]) <= ids],
+                  "editor_checked_facts": [item for item in context["editor_checked_facts"] if set(item["refs"]) <= ids],
+                  "previous_narration": previous or context["previous_narration"]}
+        hint = (f"Draft only scene {index + 1} of {count} in this chapter. "
+                f"Use 1 to {budget} beats and about {max(12, round(chapter_words * budget / target))} words. "
+                "This scene budget overrides the full chapter budget. All new citations must be in this scene. "
+                "Continue naturally from previous narration. Reserve the chapter opening for scene one and the "
+                "chapter ending for the final scene. Limit memory to decisive changes.")
+
+        def check_scene(result):
+            beats = result.get("beats")
+            if not isinstance(beats, list) or not 1 <= len(beats) <= budget:
+                raise ValueError(f"Supply 1 to {budget} beats for this scene")
+            if any(beat.get("id") not in pictures for beat in beats):
+                raise ValueError("Each beat needs a usable picture from this scene")
+            for key in draft:
+                if any(any(ref not in ids for ref in item.get("refs", ())) for item in result.get(key, ())):
+                    raise ValueError("Every new citation must belong to this scene")
+            check(result)
+
+        scene = client.ask("draft-scene", ULTRA,
+                           [{"role": "system", "content": instructions + "\n\n" + hint},
+                            {"role": "user", "content": packed(scoped)}], check_scene, tokens=1400)
+        used_keys.update(pictures[beat["id"]] for beat in scene["beats"])
+        for key in draft:
+            draft[key].extend(scene.get(key, ()))
+    draft["memory"] = draft["memory"][:16]
+    for key in ("open_threads", "resolved_threads"):
+        draft[key] = list({item["id"]: item for item in reversed(draft[key])}.values())[::-1][:8]
+    check(draft)
+    return draft
+
+
 def chapter_check(data, chapter, allowed, prior, target, pictures=None):
     beats = data.get("beats")
     if not isinstance(beats, list) or not 1 <= len(beats) <= target:
@@ -240,8 +297,7 @@ def write_story(client, manifest, observations, out, target, outline, verified, 
                     ):
                         raise ValueError("Record a short unresolved setup with its opening scene ID.")
 
-        draft = client.ask("draft", ULTRA, [{"role": "system", "content": instructions},
-                           {"role": "user", "content": packed(context)}], check, tokens=3500)
+        draft = draft_scenes(client, context, instructions, target, chapter_words, check)
         # Independently read evidence and remove false implications before state carries forward.
         def review_check(data):
             check(data)
