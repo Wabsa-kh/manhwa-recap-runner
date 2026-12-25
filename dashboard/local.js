@@ -313,8 +313,9 @@ function renderProject(job) {
   if ($('chapters-panel').open) entries('project-chapters',chapterList,row=>
     card(row.name || 'Chapter '+row.chapter,tracks.filter(([id])=>row[id]).map(([,label])=>label).join(' · ') || 'Waiting for intake'),
     'Chapter detail appears when the worker saves its first receipts.');
-  $('project-logs').hidden = !job.log;
-  $('recent-log').textContent = job.log || '';
+  const hostedLog = (job.stage?.events || []).map(entry => time(entry.time)+' · '+entry.message).join('\n');
+  $('project-logs').hidden = !(job.log || hostedLog);
+  $('recent-log').textContent = job.log || hostedLog;
 }
 $('chapters-panel').addEventListener('toggle',()=>{const job=currentProject();if(job) renderProject(job);});
 $('recent-filter').onchange = () => render();

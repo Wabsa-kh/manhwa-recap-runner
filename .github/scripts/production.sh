@@ -163,6 +163,9 @@ if stage in STAGES:
     current, total = detail.get("current"), detail.get("total")
     counts = f" ({current}/{total})" if type(current) is int and type(total) is int else ""
     print(f"Production stage: {stage}{counts}")
+events = snapshot.get("events", [])
+if events:
+    print(events[-1]["message"])
 PY
 )
             if [[ -n "$progress" && "$progress" != "$previous" ]]; then

@@ -83,6 +83,8 @@ class Narrator:
             return speech
         if not self.key:
             raise ValueError("Set GEMINI_API_KEY to generate uncached narration.")
+        from .progress import note
+
         for attempt in range(5):
             try:
                 response = requests.post(ENDPOINT, headers={"x-goog-api-key": self.key},
@@ -107,7 +109,11 @@ class Narrator:
             if attempt < 4:
                 retry = response.headers.get("Retry-After", "") if response is not None else ""
                 if response is not None and response.status_code == 429 and retry.isdigit() and int(retry) > 120:
+                    note(f"Gemini narration rate limit. Provider asked to wait {retry} seconds.")
                     raise TemporaryServiceLimit(
                         f"Gemini requested a retry after {retry} seconds. Earlier beats are cached.")
-                time.sleep(min(120, int(retry)) if retry.isdigit() else 2**attempt * 2)
+                delay = min(120, int(retry)) if retry.isdigit() else 2**attempt * 2
+                reason = "rate limit" if response is not None and response.status_code == 429 else "temporary response failure"
+                note(f"Gemini narration {reason}. Retrying in {delay} seconds.")
+                time.sleep(delay)
         raise TemporaryServiceLimit("Gemini TTS did not deliver a complete audio clip. Earlier beats are cached.")

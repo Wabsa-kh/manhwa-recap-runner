@@ -69,6 +69,8 @@ class NIM:
 
     def ask(self, stage, model, messages, check, *, tokens=2000, reasoning=160, can_split=False,
             format_attempts=8):
+        from .progress import note
+
         body = {"model": model, "messages": messages, "temperature": 0.2,
                 "max_tokens": tokens, "stream": False}
         if model == OMNI:
@@ -111,7 +113,7 @@ class NIM:
                         continue
             except (requests.Timeout, requests.ConnectionError) as exc:
                 error = type(exc).__name__
-                print(f"{stage}: {error}, retrying.", flush=True)
+                note("NVIDIA connection timed out or dropped. Retrying.")
                 continue
             if response.status_code in {408, 425, 429, 500, 502, 503, 504}:
                 error = f"HTTP {response.status_code}"
@@ -121,7 +123,7 @@ class NIM:
                     with self.lock:
                         self.next_request = max(self.next_request, time.monotonic() + cooldown)
                         self.interval = min(5.0, self.interval + .35)
-                    print(f"{stage}: NVIDIA requested a pause; waiting {cooldown}s.", flush=True)
+                    note(f"NVIDIA rate limit. Waiting {cooldown} seconds before retrying.")
                 elif retry_after.isdigit():
                     time.sleep(min(int(retry_after), 120))
                 continue
