@@ -4,12 +4,22 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from recap.jobs import run_series
+from recap.jobs import _public_id, run_series
 from recap.nim import save_json
 from recap.sources import SourceChapter
 
 
 class SeriesJobTest(unittest.TestCase):
+    def test_mirror_identity_survives_runner_folder_changes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            first, second = (Path(folder) / f"runner-{n}.png" for n in range(2))
+            for image in (first, second):
+                image.write_bytes(b"same source page")
+            left, right = (SourceChapter(1, "Chapter 1", p.as_uri(), (p,)) for p in (first, second))
+            self.assertEqual(_public_id(left), _public_id(right))
+            second.write_bytes(b"changed source page")
+            self.assertNotEqual(_public_id(left), _public_id(right))
+
     def test_index_session_completion_cross_volume_handoff_and_noop(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

@@ -138,10 +138,10 @@ def _groups(chapters, size):
         yield group
 
 
-def _public_id(chapter):
+def _public_id(chapter, *, legacy=False):
     # Expiring download query strings are unnecessary in a durable receipt.
     location = (chapter.url or "").split("?", 1)[0]
-    if location.startswith("file:"):
+    if location.startswith("file:") and not legacy:
         import hashlib
 
         identity = hashlib.sha256()
@@ -186,7 +186,8 @@ def run_series(config_path, *, plan_only=False, output_override=None):
                 if any(i not in by_id for i in planned):
                     raise ValueError("The active video's chapter range is no longer available in the config or catalog.")
                 restored = [by_id[i] for i in planned]
-                if [_public_id(c) for c in restored] != active["chapters"]:
+                if ([_public_id(c) for c in restored] != active["chapters"]
+                        and [_public_id(c, legacy=True) for c in restored] != active["chapters"]):
                     raise ValueError("The active video's source catalog has changed. Use a fresh output folder to re-index.")
                 groups = [restored, *_groups([c for c in pending if c.ordinal not in planned], size)]
             else:
