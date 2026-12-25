@@ -11,6 +11,10 @@ on:
         description: Make a playback copy directly from the Chapter 1 story render
         type: boolean
         default: false
+      refresh_visuals:
+        description: Re-render Chapter 1 with the current edit and saved narration
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -19,7 +23,7 @@ jobs:
   copy:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -28,6 +32,7 @@ jobs:
         env:
           TESTING_RUN: ${{ inputs.testing_run }}
           STORY_ONLY: ${{ inputs.story_only }}
+          REFRESH_VISUALS: ${{ inputs.refresh_visuals }}
           STORAGE_BACKEND: blomp
           BLOMP_BUCKET: ${{ secrets.MANHWA_BLOMP_BUCKET }}
           BLOMP_ACCESS_KEY_ID: ${{ secrets.MANHWA_BLOMP_ACCESS_KEY_ID }}
@@ -52,7 +57,33 @@ jobs:
           python .github/scripts/blomp_smoke.py verify "$scratch/restored"
           movie=("$scratch/restored"/library/*/full-recap.mp4)
           suffix=
-          if [[ "$STORY_ONLY" == true ]]; then
+          if [[ "$REFRESH_VISUALS" == true ]]; then
+            python -m pip install -r requirements.txt
+            rclone --config "$scratch/source.conf" copy \
+              "manhwa-blomp:manhwa-production/smoke/$TESTING_RUN/output" "$scratch/restored" \
+              --include '/videos/*/chapters-0001-0001/story.json' \
+              --include '/videos/*/chapters-0001-0001/observations.json' \
+              --include '/videos/*/chapters-0001-0001/native-checks.json' \
+              --include '/videos/*/chapters-0001-0001/ingest/**' \
+              --include '/videos/*/chapters-0001-0001/cache/tts/**'
+            shopt -s nullglob
+            chapter=("$scratch/restored"/videos/*/chapters-0001-0001)
+            [[ "${#chapter[@]}" == 1 ]]
+            python - "${chapter[0]}/story.json" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+          path = Path(sys.argv[1])
+          data = json.loads(path.read_text(encoding="utf8"))
+          data.update(standalone=False, ending="off",
+                      editorial={"intro": "", "outro": "", "subscribe": False, "previous_recap": False})
+          path.write_text(json.dumps(data), encoding="utf8")
+          PY
+            RECAP_WARM_VOICE=1 python -m recap render --out "${chapter[0]}" --narrate
+            movie=("${chapter[0]}/video/recap.mp4")
+            ffmpeg -nostdin -v error -xerror -i "${movie[0]}" -f null -
+            suffix=-reframed
+          elif [[ "$STORY_ONLY" == true ]]; then
             rclone --config "$scratch/source.conf" copy \
               "manhwa-blomp:manhwa-production/smoke/$TESTING_RUN/output" "$scratch/restored" \
               --include '/videos/*/chapters-0001-0001/video/recap.mp4'

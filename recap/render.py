@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
 from .nim import save_json
 from .pictures import prepare_pictures
@@ -132,6 +132,62 @@ def _illustrated(panel):
             and (colored > .075 or nonbinary > .46) and gray.std() > 16)
 
 
+def _shot_crop(panel, focus=None):
+    """Reframe very tall art using the strongest nearby illustrated region."""
+    if panel.height <= 1.55 * panel.width:
+        return panel
+    target = round(panel.width * 1.24)
+    sample = np.asarray(panel.resize((80, min(360, panel.height))).convert("RGB"), dtype=np.int16)
+    chroma = np.ptp(sample, axis=2)
+    value = sample.mean(axis=2)
+    contrast = np.abs(np.diff(value, axis=1)).mean(axis=1)
+    scores = (chroma > 24).mean(axis=1) + .04 * contrast
+    height = max(2, round(len(scores) * target / panel.height))
+    windows = np.convolve(scores, np.ones(height) / height, mode="valid")
+    anchor = {"face": .37, "action": .56, "environment": .50}.get(focus if isinstance(focus, str) else None, .47)
+    center = (np.arange(len(windows)) + height / 2) / len(scores)
+    top = min(panel.height - target, round(int(np.argmax(windows - .6 * abs(center - anchor))) * panel.height / len(scores)))
+    return panel.crop((0, top, panel.width, top + target))
+
+
+def _compose_directed(primary, partner, size, focus):
+    """Build a color-matched, dark background and a deliberate foreground frame."""
+    width, height = size
+    main = _shot_crop(primary, focus)
+    stain = ImageOps.fit(main, (240, 135)).filter(ImageFilter.GaussianBlur(13))
+    stain = ImageEnhance.Brightness(ImageEnhance.Color(stain).enhance(1.12)).enhance(.60)
+    canvas = Image.blend(stain.resize(size, SCALE), Image.new("RGB", size, "#161922"), .14)
+
+    if main.width / main.height >= 1.55 and focus != "face":
+        return ImageOps.fit(main, size, SCALE, centering=(.5, .48)), False
+
+    pair = None
+    if partner is not None and .60 <= main.width / main.height <= 1.25:
+        prior = _shot_crop(partner)
+        ratios = [prior.width/prior.height, main.width/main.height]
+        if .60 <= ratios[0] <= 1.25 and min(ratios) / max(ratios) >= .60 and _illustrated(prior):
+            pair = [prior, main]
+
+    foreground = pair or [main]
+    ratios = [panel.width / panel.height for panel in foreground]
+    gap = max(12, round(width * .010)) if pair else 0
+    fit_height = min(round(height * .95), int((width * .94 - gap) / sum(ratios)))
+    widths = [round(fit_height * ratio) for ratio in ratios]
+    x = (width - sum(widths) - gap) // 2
+    y = (height - fit_height) // 2
+    shadow = Image.new("L", size)
+    draw = ImageDraw.Draw(shadow)
+    shadow_x = x
+    for pw in widths:
+        draw.rectangle((shadow_x - 4, y + 2, shadow_x + pw + 4, y + fit_height + 8), fill=146)
+        shadow_x += pw + gap
+    canvas.paste((0, 0, 0), (0, 0, width, height), shadow.filter(ImageFilter.GaussianBlur(9)))
+    for panel, pw in zip(foreground, widths):
+        canvas.paste(panel.resize((pw, fit_height), SCALE), (x, y))
+        x += pw + gap
+    return canvas, bool(pair)
+
+
 def _compose(regions, previous_panel=None, *, background="paper", layout="auto", size=None):
     width, height = size or (WIDTH, HEIGHT)
     main = regions[0][2]
@@ -198,7 +254,7 @@ def _motion(shot):
     anchor = {"face": .36, "action": .58, "environment": .5}.get(focus, .48) if isinstance(focus, str) else .48
     return {
         "hold": ((1.0, 1.0), .5, (.5, .5)),
-        "push": ((1.0, 1.045), .5, (anchor, anchor)),
+        "push": ((1.0, shot.get("zoom_end", 1.045)), .5, (anchor, anchor)),
         "pull": ((1.045, 1.0), .5, (anchor, anchor)),
         "drift": ((1.035, 1.035), .5, (.32, .64)),
         "scroll": ((1.12, 1.12), .5, (.14, .86)),
@@ -536,7 +592,11 @@ def render(manifest, ingest_dir, story, output, *, narrated=False):
                 first = pictures[part-1][1][0][2] if part else None
                 background = beat.get("background", "paper")
                 layout = beat.get("layout", "auto")
-                plate, retained = _compose(regions, first, background=background, layout=layout, size=(width,height))
+                if directed:
+                    plate, retained = _compose_directed(regions[0][2], first if layout != "vertical" else None,
+                                                        (width, height), beat.get("camera_focus"))
+                else:
+                    plate, retained = _compose(regions, first, background=background, layout=layout, size=(width,height))
                 if part == 0 and beat.get("orientation"):
                     label = str(beat["orientation"])
                     font = _font(24)
@@ -588,8 +648,9 @@ def render(manifest, ingest_dir, story, output, *, narrated=False):
                     if not shots:
                         shot["motion"] = "hold"
                         shot.pop("tilt", None)
-                    hint = beat.get("transition", "auto") if part == 0 else "cut"
-                    shot["incoming"] = select_transition(shot, shots[-1] if shots else None, hint, FPS)
+                    elif not retained and part == 0 and nframes >= 2 * FPS and mood in ("pressure", "impact"):
+                        shot.update(motion="push", zoom_end=1.075)
+                    shot["incoming"] = select_transition(shot, shots[-1] if shots else None, "cut", FPS)
                 elif part == 0 and beat.get("transition") == "paper" and shots:
                     shot["paper_in"] = min(6,max(1,nframes//5))
                     shots[-1]["paper_out"] = min(5,max(1,shots[-1]["frames"]//5))
