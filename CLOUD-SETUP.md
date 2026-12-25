@@ -46,7 +46,7 @@ The Shared Supabase health workflow checks the Manhwa queue and run tables three
 Create a dedicated S3 key from [Blomp’s setup guide](https://www.blomp.com/apps/rclone/).
 Save the key ID and secret in this repository's Actions secrets as
 `MANHWA_BLOMP_ACCESS_KEY_ID` and `MANHWA_BLOMP_SECRET_ACCESS_KEY`.
-Set `MANHWA_BLOMP_BUCKET` to the exact bucket name in Actions variables.
+Store the exact bucket name in the `MANHWA_BLOMP_BUCKET` Actions secret.
 Supply a stable random `MANHWA_BLOMP_CRYPT_PASSWORD` as an Actions secret and
 keep an offline copy. Changing the encryption password on an existing remote
 makes old files unreadable. The worker encrypts files and filenames under

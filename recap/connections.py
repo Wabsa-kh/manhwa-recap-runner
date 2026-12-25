@@ -52,7 +52,7 @@ def readiness():
     names = {row["name"] for row in json.loads(gh(["secret","list","--json","name"]))}
     values = {row["name"]:row["value"] for row in json.loads(gh(["variable","list","--json","name,value"]))
               if row["name"] in VARIABLES and re.fullmatch(VARIABLES[row["name"]], row["value"])}
-    return {"secrets": sorted(names & (set(SECRET_NAMES.values()) | BLOMP_SECRETS | {"MANHWA_COLAB_ADC_2", "MANHWA_COLAB_ADC_3"})),
+    return {"secrets": sorted(names & (set(SECRET_NAMES.values()) | BLOMP_SECRETS | {"MANHWA_BLOMP_BUCKET", "MANHWA_COLAB_ADC_2", "MANHWA_COLAB_ADC_3"})),
             "settings":values}
 
 
@@ -118,7 +118,8 @@ def setting(name, value):
         raise ValueError("Connect NVIDIA, Gemini and Supabase before enabling the schedule.")
     if name == "MANHWA_PRODUCTION_ENABLED" and value == "1":
         if status["settings"].get("MANHWA_STORAGE_BACKEND") == "blomp":
-            if not BLOMP_SECRETS <= installed or not status["settings"].get("MANHWA_BLOMP_BUCKET"):
+            bucket_saved = "MANHWA_BLOMP_BUCKET" in installed or status["settings"].get("MANHWA_BLOMP_BUCKET")
+            if not BLOMP_SECRETS <= installed or not bucket_saved:
                 raise ValueError("Connect the complete Blomp storage configuration before enabling the schedule.")
         elif SECRET_NAMES["drive"] not in installed:
             raise ValueError("Connect encrypted storage before enabling the schedule.")

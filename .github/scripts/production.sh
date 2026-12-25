@@ -135,7 +135,7 @@ elif [[ "$BACKEND" != github && -n "${COLAB_ADC_JSON:-}${COLAB_ADC_JSON_2:-}${CO
             status=$(cat "$prod/worker-status")
             [[ "$status" =~ ^[0-9]+$ ]]
         else
-            echo "Colab returned no recoverable output. The prior Drive checkpoint is intact."
+            echo "Colab returned no recoverable output. The previous storage checkpoint is intact."
             status=75
         fi
         timeout 45s colab --auth adc stop -s "$session" >/dev/null 2>&1 || true
@@ -251,7 +251,7 @@ fi
 if [[ "$status" == 0 ]]; then
     python .github/scripts/production_status.py completed "$prod/output"
 else
-    echo "Production paused with exit code $status. Saved work and logs are on the configured Drive."
+    echo "Production paused with exit code $status. Saved work and logs are in the configured private storage."
     python .github/scripts/production_status.py paused "$prod/output"
 fi
 reported=1

@@ -1,4 +1,4 @@
-name: Manhwa production · Drive
+name: Manhwa production
 
 on:
   workflow_dispatch:
@@ -44,12 +44,12 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y ffmpeg rclone
           python -m pip install -r requirements.txt 'faster-whisper==1.2.1'
-      - name: Run production and checkpoint to Drive
+      - name: Run production and save checkpoints
         env:
           BACKEND: ${{ inputs.backend || vars.MANHWA_BACKEND || 'auto' }}
           PHASE: ${{ inputs.phase || 'production' }}
           STORAGE_BACKEND: ${{ inputs.phase == 'smoke' && 'blomp' || vars.MANHWA_STORAGE_BACKEND || 'drive' }}
-          BLOMP_BUCKET: ${{ vars.MANHWA_BLOMP_BUCKET }}
+          BLOMP_BUCKET: ${{ secrets.MANHWA_BLOMP_BUCKET || vars.MANHWA_BLOMP_BUCKET }}
           BLOMP_ACCESS_KEY_ID: ${{ secrets.MANHWA_BLOMP_ACCESS_KEY_ID }}
           BLOMP_SECRET_ACCESS_KEY: ${{ secrets.MANHWA_BLOMP_SECRET_ACCESS_KEY }}
           BLOMP_CRYPT_PASSWORD: ${{ secrets.MANHWA_BLOMP_CRYPT_PASSWORD }}
@@ -84,7 +84,7 @@ jobs:
       - name: Restore and validate chapter one on a fresh runner
         env:
           STORAGE_BACKEND: blomp
-          BLOMP_BUCKET: ${{ vars.MANHWA_BLOMP_BUCKET }}
+          BLOMP_BUCKET: ${{ secrets.MANHWA_BLOMP_BUCKET || vars.MANHWA_BLOMP_BUCKET }}
           BLOMP_ACCESS_KEY_ID: ${{ secrets.MANHWA_BLOMP_ACCESS_KEY_ID }}
           BLOMP_SECRET_ACCESS_KEY: ${{ secrets.MANHWA_BLOMP_SECRET_ACCESS_KEY }}
           BLOMP_CRYPT_PASSWORD: ${{ secrets.MANHWA_BLOMP_CRYPT_PASSWORD }}
