@@ -6,6 +6,7 @@ from .continuity import carry_threads, chapter_boundary, visible_cast
 from .google import ULTRA
 from .nim import save_json
 from .pacing import word_count
+from .progress import note
 
 
 def packed(obj):
@@ -62,6 +63,7 @@ def draft_scenes(client, context, instructions, target, chapter_words, check):
         used_keys.update(pictures[beat["id"]] for beat in scene["beats"])
         for key in draft:
             draft[key].extend(scene.get(key, ()))
+        note(f"Drafted and validated scene {index + 1} of {count}.")
     draft["memory"] = draft["memory"][:16]
     for key in ("open_threads", "resolved_threads"):
         draft[key] = list({item["id"]: item for item in reversed(draft[key])}.values())[::-1][:8]
