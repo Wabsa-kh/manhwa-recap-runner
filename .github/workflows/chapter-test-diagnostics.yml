@@ -79,6 +79,14 @@ jobs:
                   count = len(re.findall(pattern, log, re.IGNORECASE))
                   if count:
                       print(f"{label}: {count} log entries.")
+              for family, stage, status in sorted(set(re.findall(
+                  r"\b(Google|Gemini) ([a-z-]{1,24}) returned HTTP ([1-5][0-9]{2})\b", log
+              ))):
+                  print(f"{family} {stage} returned HTTP {status}.")
+              for error in ("SplitInput", "InvalidOutput", "TemporaryServiceLimit", "AttributeError", "TypeError",
+                            "KeyError", "ValueError", "FileNotFoundError", "AssertionError"):
+                  if re.search(rf"(?m)^[\w.]*\b{error}:", log):
+                      print(f"Worker recorded {error}.")
           else:
               print("The worker has not published its final diagnostic log yet.")
           PY
