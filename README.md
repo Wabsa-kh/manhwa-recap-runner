@@ -1,10 +1,10 @@
 # Webtoon recap editor
 
-Turn comic series links or local episodes into a source-linked English narration, a silent 16:9 picture edit and an editable Shotcut project. The worker runs on a CPU. NVIDIA hosts Nano Omni for visual reading and Ultra for story editing.
+Turn comic series links or local episodes into a source-linked English narration, a silent 16:9 picture edit and an editable Shotcut project. The worker runs on a CPU. Gemini Flash-Lite reads artwork, Gemini Flash writes and checks the story, and Gemini TTS uses Charon for narration.
 
 ## Paste a link and run
 
-Open `recap.toml` and paste one or more series URLs into `links`. On Windows double-click **Start Recap.cmd**. On first use, enter an NVIDIA key when prompted. The launcher can store it in Windows Credential Manager for later runs. A preconfigured `NVIDIA_API_KEY` takes priority. Use `Start Recap.cmd -Plan` to see the chapter and video budget first.
+Open `recap.toml` and paste one or more series URLs into `links`. On Windows double-click **Start Recap.cmd**. On first use, enter a Gemini key when prompted. The launcher can store it in Windows Credential Manager for later runs. A preconfigured `GEMINI_API_KEY` takes priority. Use `Start Recap.cmd -Plan` to see the chapter and video budget first.
 
 From a terminal with dependencies installed:
 
@@ -19,7 +19,7 @@ The example sets **five chapters per session**, **2.5 minutes per video** and **
 
 ## Run locally
 
-Install Python 3.11 or newer, FFmpeg and FFprobe. Put the NVIDIA developer key in the environment variable `NVIDIA_API_KEY` of the process running the command.
+Install Python 3.11 or newer, FFmpeg and FFprobe. Put the Gemini API key in the environment variable `GEMINI_API_KEY` of the process running the command.
 
 ```sh
 python -m pip install -r requirements.txt
@@ -36,7 +36,7 @@ The source can contain numbered episode folders and matching PDFs. The reader pr
 4. **Check the important lettering.** The outline nominates up to eight critical source windows per chapter. Omni revisits those pages for names, counts, speakers and outcomes. The writer receives the updated observations, available pictures and earlier confirmed facts.
 5. **Write, review and cut.** Ultra drafts spoken lines, then checks the draft against cited evidence. A beat can have a second cited picture for setup and payoff. The renderer paces the shot to the spoken line and exports silent H.264 video, editable pictures, camera moves, beat markers and voice-over timecodes.
 
-The program caches validated responses by the model, settings, prompt and exact image payload. Rerun with the same output folder to resume. Changing the edit density or adding checked facts can reuse the reading pass. A shared request scheduler slows down when NVIDIA returns a rate limit.
+The program caches validated responses by the model, settings, prompt and exact image payload. Rerun with the same output folder to resume. Changing the edit density or adding checked facts can reuse the reading pass. The Google credential pool spaces model calls and rotates eligible keys after a rate limit.
 
 ## Work with the results
 
@@ -69,7 +69,7 @@ python -m recap render --out "runs/first-cut"
 
 The included workflow accepts a series folder in a checkout or a private HTTPS ZIP URL stored as a secret. Pushes and pull requests run offline checks. The manual workflow runs the models and optionally retains the review package in a private repository. [Worker setup](.github/scripts/README.md)
 
-The pilot uses the user's locally supplied comic. Source pages, run outputs and credentials belong outside version control. NVIDIA describes its hosted developer endpoints as free for prototyping. Its trial terms cover internal evaluation. [NVIDIA developer FAQ](https://docs.api.nvidia.com/nim/docs/product) · [API trial terms](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf)
+The pilot uses the user's locally supplied comic. Source pages, run outputs and credentials belong outside version control.
 
 ## Design references
 

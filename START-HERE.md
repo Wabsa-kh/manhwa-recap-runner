@@ -2,7 +2,7 @@
 
 Double-click **Open Manhwa Dashboard.cmd**. The sidebar matches Manga Studio: **Overview** for active workers, **Library** for projects and chapter progress, **Activity** for queue controls and logs, and **Usage** for accounts and model receipts. Choose **Add manhwa**, paste a WeebCentral URL or pick a local folder, and set the part duration and release format. Leave the last chapter blank to process the whole available catalog.
 
-Add an NVIDIA key for reading and writing and a Gemini key for narration under **Local connections**. Use **Remember on this PC** to keep them in Windows Credential Manager. The local and hosted connection settings are separate.
+Add a Gemini API key for reading, writing and narration under **Local connections**. Use **Remember on this PC** to keep them in Windows Credential Manager. The local and hosted connection settings are separate.
 
 For unattended production, use **Hosted production** and follow [Cloud setup](CLOUD-SETUP.md). Queue the series in the hosted dashboard. After a verified first run, enable the daily worker. Local jobs need this PC. Hosted jobs run in GitHub or Colab with checkpoints saved on encrypted Drive.
 
@@ -28,7 +28,7 @@ Set `GEMINI_API_KEY` in the environment and add `--narrate` to the command. For 
 
 If the generated voice reads faster than requested, set `narration_tempo` in `story.json` and render again. For example, `0.81` slows the existing recording while preserving pitch. The renderer reuses cached voice clips and updates the picture timing to match.
 
-On GitHub, set `GEMINI_API_KEY` and `NVIDIA_API_KEY` as Actions secrets. The default manual run generates narration and processes successive sessions within the worker’s time limit. On a private repo it saves completed volumes and checkpoints, including cached audio for an unfinished volume. Supply the earlier run ID to resume a longer series.
+On GitHub, set `MANHWA_GOOGLE_KEYS_JSON` or `GEMINI_API_KEY` as an Actions secret. The default manual run generates narration and processes successive sessions within the worker’s time limit. On a private repo it saves completed volumes and checkpoints, including cached audio for an unfinished volume. Supply the earlier run ID to resume a longer series.
 
 ### Adjust an edit
 

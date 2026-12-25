@@ -22,16 +22,16 @@ The plan lists the chapter range and target word count. The second command downl
 
 **Running this config on a GitHub worker**
 
-Use a private repo and place `NVIDIA_API_KEY` in its Actions secrets. Commit the code and edited TOML config. Open **Actions → Manhwa recap → Run workflow**, select **config**, and enable **Keep the video, project, and review files for download**. The runner reads online sources or a checked-out local adapter path. A Windows-only mirror path is ignored when absent on the worker. Its minutes and chapter settings come from the TOML.
+Use a private repo and place `GEMINI_API_KEY` in its Actions secrets. Commit the code and edited TOML config. Open **Actions → Manhwa recap → Run workflow**, select **config**, and enable **Keep the video, project, and review files for download**. The runner reads online sources or a checked-out local adapter path. A Windows-only mirror path is ignored when absent on the worker. Its minutes and chapter settings come from the TOML.
 
 For the next invocation, enter the previous manual run's numeric ID under **Previous private config run ID**. That restores the chapter receipts, verified continuity handoffs and unfinished volume's model cache. Restoring a checkpoint can require downloading source pages again. Existing completed videos remain downloadable from the runs that created them. The checkpoint and completed video artifacts have seven-day retention. A fresh runner with no previous ID starts from the first selected chapter.
 
 ## Running an existing folder or archive on GitHub Actions
 
-The workflow uses a Linux runner for image preparation and video encoding. NVIDIA hosts both models. Pushes and pull requests run offline checks with synthetic images. A manual run on the default branch also reads the supplied chapters and renders the video.
+The workflow uses a Linux runner for image preparation and video encoding. Google hosts the Gemini models. Pushes and pull requests run offline checks with synthetic images. A manual run on the default branch also reads the supplied chapters and renders the video.
 
 1. Put this project in a private GitHub repository with Actions enabled.
-2. Under **Settings → Secrets and variables → Actions**, set the repository secret `NVIDIA_API_KEY` to your NVIDIA developer API key.
+2. Under **Settings → Secrets and variables → Actions**, set the repository secret `GEMINI_API_KEY` to your Gemini API key.
 3. Choose one source. For **archive**, store a direct, short-lived HTTPS link to the ZIP in the repository secret `RECAP_SOURCE_URL`. For **checkout**, place the series under `data/` in the private repository checkout.
 4. Open **Actions → Manhwa recap → Run workflow** on the default branch. Choose the source, and enter a series subfolder if the base contains multiple titles. Start with five story beats per chapter and two reading workers.
 5. Select **Keep the video, project, and review files for download in a private repo** to receive the result. Download the artifact from the completed run and extract the entire package before opening the Shotcut project. GitHub keeps it for three days, subject to repository settings.
