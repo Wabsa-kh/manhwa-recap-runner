@@ -90,6 +90,15 @@ if [[ -z "$(find "$prod/data/cloud-source" -type f -print -quit)" ]]; then
     rmdir "$prod/data/cloud-source"
 fi
 rclone copy "$state/output" "$prod/output"
+if [[ "$smoke" == 1 && -n "${RESUME_SMOKE_RUN:-}" ]]; then
+    [[ "$RESUME_SMOKE_RUN" =~ ^[0-9]+$ && "$RESUME_SMOKE_RUN" != "$GITHUB_RUN_ID" ]]
+    prior="${base}manhwa-production/smoke/$RESUME_SMOKE_RUN"
+    for path in "$prior" "$prior-1"; do
+        rclone copy "$path/output" "$prod/output" --ignore-existing
+    done
+    rm -f -- "$prod/output/smoke-verification.json"
+    echo "Restored available work from the earlier chapter test."
+fi
 python .github/scripts/production_status.py running
 
 status=0
