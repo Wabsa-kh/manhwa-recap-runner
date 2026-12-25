@@ -79,6 +79,11 @@ if [[ "$smoke" == 1 ]]; then
     mirror="${base}manhwa-production/smoke-source/log-into-the-future"
     rclone mkdir "$mirror"
     rclone copy "$mirror" "$prod/data/cloud-source"
+    if [[ -z "$(find "$prod/data/cloud-source" -type f -print -quit)" ]]; then
+        python .github/scripts/blomp_smoke.py fetch "$prod/data/cloud-source"
+        rclone copy "$prod/data/cloud-source" "$mirror"
+        rclone "${storage_check[@]}" "$prod/data/cloud-source" "$mirror" --one-way
+    fi
 fi
 rclone copy "$state/source" "$prod/data/cloud-source"
 if [[ -z "$(find "$prod/data/cloud-source" -type f -print -quit)" ]]; then

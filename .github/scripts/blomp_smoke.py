@@ -4,8 +4,12 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 LINK = "https://weebcentral.com/series/01J76XYHESV0S029GSEE21WD06/Log-Into-The-Future"
+CHAPTER = "https://weebcentral.com/chapters/01J76XZ97DCECY3FTD931KSQ0A"
+PAGE_ROOT = "https://official.lowee.us/manga/Log-Into-The-Future"
+PAGE_COUNT = 44
 
 
 def make_config(path):
@@ -14,6 +18,20 @@ def make_config(path):
     template = template.replace("max_chapters = 5", "max_chapters = 1", 1)
     template = template.replace("[video]", "[video]\nheight = 1080", 1)
     path.write_text(template + "\nfirst_chapter = 1\nlast_chapter = 1\n", encoding="utf-8")
+
+
+def fetch_chapter(root):
+    from recap.sources import _download_page
+
+    chapter = root / "Chapter 1"
+    chapter.mkdir(parents=True, exist_ok=True)
+    # These ordered public image URLs were verified in the normal chapter reader.
+    def download(page):
+        return _download_page(chapter, page, f"{PAGE_ROOT}/0001-{page:03}.png", CHAPTER)
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(download, range(1, PAGE_COUNT + 1)))
+    print(f"Staged all {PAGE_COUNT} Chapter 1 pages from the public reader.")
 
 
 def digest(path):
@@ -53,6 +71,8 @@ if __name__ == "__main__":
     action, path = sys.argv[1], Path(sys.argv[2])
     if action == "config":
         make_config(path)
+    elif action == "fetch":
+        fetch_chapter(path)
     elif action == "record":
         (path/"smoke-verification.json").write_text(json.dumps(receipt(path)),encoding="utf-8")
     elif action == "verify":
