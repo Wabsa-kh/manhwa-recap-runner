@@ -149,8 +149,26 @@ if [[ "${PHASE:-production}" == production && "$ran_colab" == 0 ]]; then
     (cd "$prod" && exec timeout --kill-after=30s "$worker_window" python -m recap series --config recap.toml --out output --until-done --narrate --combine) >"$scratch/worker.log" 2>&1 &
     job=$!
     (
+        previous=""
         while kill -0 "$job" 2>/dev/null; do
             python .github/scripts/production_status.py heartbeat "$prod/output"
+            progress=$(python - <<'PY'
+import os
+from recap.progress import read, STAGES
+
+snapshot = read(os.environ["RECAP_PROGRESS_FILE"])
+stage = snapshot.get("stage")
+if stage in STAGES:
+    detail = snapshot.get("stages", {}).get(stage, {})
+    current, total = detail.get("current"), detail.get("total")
+    counts = f" ({current}/{total})" if type(current) is int and type(total) is int else ""
+    print(f"Production stage: {stage}{counts}")
+PY
+)
+            if [[ -n "$progress" && "$progress" != "$previous" ]]; then
+                printf '%s\n' "$progress"
+                previous="$progress"
+            fi
             if [[ "$(python .github/scripts/production_status.py held)" == yes ]]; then
                 kill -TERM "$job" 2>/dev/null || true
                 break
