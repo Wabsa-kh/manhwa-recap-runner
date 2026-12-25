@@ -22,7 +22,10 @@ SLOTS = ("primary", "2", "3")
 SECRET_NAMES = {"drive": "MANHWA_RCLONE_CONFIG", "colab": "MANHWA_COLAB_ADC",
                 "reader": "NVIDIA_API_KEY", "voice": "GEMINI_API_KEY",
                 "youtube": "MANHWA_YOUTUBE_TOKEN_JSON", "supabase": "MANHWA_SUPABASE_SECRET"}
+BLOMP_SECRETS = {"MANHWA_BLOMP_ACCESS_KEY_ID","MANHWA_BLOMP_SECRET_ACCESS_KEY","MANHWA_BLOMP_CRYPT_PASSWORD"}
 VARIABLES = {
+    "MANHWA_STORAGE_BACKEND": r"drive|blomp",
+    "MANHWA_BLOMP_BUCKET": r"[A-Za-z0-9._-]{3,160}",
     "MANHWA_DRIVE_REMOTE": r"[A-Za-z0-9_-]+:",
     "MANHWA_SUPABASE_URL": r"https://[a-z0-9-]+[.]supabase[.]co",
     "MANHWA_SUPABASE_OWNER_ID": r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",
@@ -49,7 +52,7 @@ def readiness():
     names = {row["name"] for row in json.loads(gh(["secret","list","--json","name"]))}
     values = {row["name"]:row["value"] for row in json.loads(gh(["variable","list","--json","name,value"]))
               if row["name"] in VARIABLES and re.fullmatch(VARIABLES[row["name"]], row["value"])}
-    return {"secrets": sorted(names & (set(SECRET_NAMES.values()) | {"MANHWA_COLAB_ADC_2", "MANHWA_COLAB_ADC_3"})),
+    return {"secrets": sorted(names & (set(SECRET_NAMES.values()) | BLOMP_SECRETS | {"MANHWA_COLAB_ADC_2", "MANHWA_COLAB_ADC_3"})),
             "settings":values}
 
 
@@ -110,9 +113,15 @@ def setting(name, value):
     status = readiness()
     installed = set(status["secrets"])
     if name == "MANHWA_PRODUCTION_ENABLED" and value == "1" and not {
-        SECRET_NAMES[k] for k in ("drive", "reader", "voice", "supabase")
+        SECRET_NAMES[k] for k in ("reader", "voice", "supabase")
     } <= installed:
-        raise ValueError("Connect Drive, NVIDIA, Gemini and Supabase before enabling the schedule.")
+        raise ValueError("Connect NVIDIA, Gemini and Supabase before enabling the schedule.")
+    if name == "MANHWA_PRODUCTION_ENABLED" and value == "1":
+        if status["settings"].get("MANHWA_STORAGE_BACKEND") == "blomp":
+            if not BLOMP_SECRETS <= installed or not status["settings"].get("MANHWA_BLOMP_BUCKET"):
+                raise ValueError("Connect the complete Blomp storage configuration before enabling the schedule.")
+        elif SECRET_NAMES["drive"] not in installed:
+            raise ValueError("Connect encrypted storage before enabling the schedule.")
     if name == "MANHWA_PRODUCTION_ENABLED" and value == "1" and not {
         "MANHWA_SUPABASE_URL", "MANHWA_SUPABASE_OWNER_ID"
     } <= status["settings"].keys():

@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -9,6 +10,10 @@ from tempfile import TemporaryDirectory
 
 from .nim import save_json
 from .progress import read
+
+
+def storage_check():
+    return ["check", "--download"] if os.environ.get("MANHWA_VERIFY_DOWNLOAD") == "1" else ["cryptcheck"]
 
 
 def checkpoint(output, remote, marker):
@@ -20,7 +25,7 @@ def checkpoint(output, remote, marker):
         return
 
     def transfer(path, target):
-        for cmd in (["copy",str(path),target],["cryptcheck",str(path),target,"--one-way"]):
+        for cmd in (["copy",str(path),target],[*storage_check(),str(path),target,"--one-way"]):
             subprocess.run(["rclone",*cmd,"--contimeout","15s","--timeout","30s"],
                            check=True,capture_output=True,timeout=750)
 

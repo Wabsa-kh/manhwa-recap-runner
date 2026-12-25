@@ -9,10 +9,14 @@ on:
         options: [auto, github, colab]
         default: auto
       phase:
-        description: Download source pages or run the complete production
+        description: Download pages, run production, or test Log Into The Future chapter 1 on Blomp
         type: choice
-        options: [production, download]
+        options: [production, download, smoke]
         default: production
+      start_after_smoke:
+        description: Start the queued series after the fresh-runner restore passes
+        type: boolean
+        default: false
   schedule:
     - cron: '17 8 * * *'
 
@@ -44,6 +48,11 @@ jobs:
         env:
           BACKEND: ${{ inputs.backend || vars.MANHWA_BACKEND || 'auto' }}
           PHASE: ${{ inputs.phase || 'production' }}
+          STORAGE_BACKEND: ${{ inputs.phase == 'smoke' && 'blomp' || vars.MANHWA_STORAGE_BACKEND || 'drive' }}
+          BLOMP_BUCKET: ${{ vars.MANHWA_BLOMP_BUCKET }}
+          BLOMP_ACCESS_KEY_ID: ${{ secrets.MANHWA_BLOMP_ACCESS_KEY_ID }}
+          BLOMP_SECRET_ACCESS_KEY: ${{ secrets.MANHWA_BLOMP_SECRET_ACCESS_KEY }}
+          BLOMP_CRYPT_PASSWORD: ${{ secrets.MANHWA_BLOMP_CRYPT_PASSWORD }}
           RCLONE_CONFIG_CONTENT: ${{ secrets.MANHWA_RCLONE_CONFIG }}
           DRIVE_REMOTE: ${{ vars.MANHWA_DRIVE_REMOTE || 'manhwa:' }}
           COLAB_ADC_JSON: ${{ secrets.MANHWA_COLAB_ADC }}
@@ -61,3 +70,45 @@ jobs:
           MANHWA_CLEAN_AFTER_UPLOAD: ${{ vars.MANHWA_CLEAN_AFTER_UPLOAD || '0' }}
           RECAP_WARM_VOICE: '1'
         run: bash .github/scripts/production.sh
+
+
+  restore-smoke:
+    if: inputs.phase == 'smoke'
+    needs: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Restore and validate chapter one on a fresh runner
+        env:
+          STORAGE_BACKEND: blomp
+          BLOMP_BUCKET: ${{ vars.MANHWA_BLOMP_BUCKET }}
+          BLOMP_ACCESS_KEY_ID: ${{ secrets.MANHWA_BLOMP_ACCESS_KEY_ID }}
+          BLOMP_SECRET_ACCESS_KEY: ${{ secrets.MANHWA_BLOMP_SECRET_ACCESS_KEY }}
+          BLOMP_CRYPT_PASSWORD: ${{ secrets.MANHWA_BLOMP_CRYPT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg rclone
+          scratch=$(mktemp -d)
+          trap 'rm -rf -- "$scratch"' EXIT
+          export RCLONE_CONFIG="$scratch/rclone.conf"
+          python .github/scripts/configure_storage.py "$RCLONE_CONFIG"
+          unset BLOMP_ACCESS_KEY_ID BLOMP_SECRET_ACCESS_KEY BLOMP_CRYPT_PASSWORD
+          rclone copy "manhwa-blomp:manhwa-production/smoke/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/output" "$scratch/restored" --include '/library/*/full-recap.mp4' --include '/library/*/assembly.json' --include '/checkpoint/*/volumes.json' --include '/smoke-verification.json'
+          python .github/scripts/blomp_smoke.py verify "$scratch/restored"
+
+  start-production:
+    if: inputs.phase == 'smoke' && inputs.start_after_smoke
+    needs: restore-smoke
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Start the queued series
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run production.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f backend=github -f phase=production

@@ -479,7 +479,11 @@ submit('cloud-settings',async(form,data)=>{
 $('cloud-check').onclick = () => perform(async()=>{
   const state = await request('/api/cloud-status');
   const names = new Set(state.secrets), values = state.settings;
-  const flags = [['Drive',names.has('MANHWA_RCLONE_CONFIG')],
+  const blomp = values.MANHWA_STORAGE_BACKEND === 'blomp';
+  const storageReady = blomp ? Boolean(values.MANHWA_BLOMP_BUCKET) &&
+    ['MANHWA_BLOMP_ACCESS_KEY_ID','MANHWA_BLOMP_SECRET_ACCESS_KEY','MANHWA_BLOMP_CRYPT_PASSWORD'].every(name=>names.has(name)) :
+    names.has('MANHWA_RCLONE_CONFIG');
+  const flags = [[blomp ? 'Blomp storage' : 'Drive',storageReady],
     ['Colab',state.secrets.some(s=>s.startsWith('MANHWA_COLAB_ADC'))],
     ['Supabase',names.has('MANHWA_SUPABASE_SECRET')&&values.MANHWA_SUPABASE_OWNER_ID&&values.MANHWA_SUPABASE_URL],
     ['NVIDIA',names.has('NVIDIA_API_KEY')],['Gemini voice',names.has('GEMINI_API_KEY')],

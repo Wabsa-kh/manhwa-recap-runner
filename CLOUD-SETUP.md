@@ -39,3 +39,27 @@ The worker releases its Colab session and removes its temporary working director
 ## Shared database activity
 
 The Shared Supabase health workflow checks the Manhwa queue and run tables three times daily. It also checks that Manga Studio’s old trial schema remains outside the Data API. This sends real status queries without creating dummy work. Manga Studio’s live queue and daily workflow use their existing encrypted Drive checkpoint. Supabase can still pause low-activity free projects, so a successful check establishes availability at that time.
+
+
+## Blomp S3 storage
+
+Create a dedicated S3 key from [Blomp’s setup guide](https://www.blomp.com/apps/rclone/).
+Save the key ID and secret in this repository's Actions secrets as
+`MANHWA_BLOMP_ACCESS_KEY_ID` and `MANHWA_BLOMP_SECRET_ACCESS_KEY`.
+Set `MANHWA_BLOMP_BUCKET` to the exact bucket name in Actions variables.
+Supply a stable random `MANHWA_BLOMP_CRYPT_PASSWORD` as an Actions secret and
+keep an offline copy. Changing the encryption password on an existing remote
+makes old files unreadable. The worker encrypts files and filenames under
+the dedicated `manhwa-studio` prefix.
+
+Set `MANHWA_STORAGE_BACKEND=blomp` to use it for new hosted jobs. Existing
+queued jobs with assigned storage retain their original remote. Dispatch
+`production.yml` with `phase=smoke` to render the first chapter of Log Into
+The Future in an isolated prefix, then restore it on a fresh runner and
+validate the video, audio and SHA-256 receipts. The test never uploads to
+YouTube. The optional `start_after_smoke` input launches the normal queue
+only after that second check passes.
+
+For Blomp, verification reads and compares decrypted file contents.
+Drive-style Trash cleanup is disabled for this backend because an ordinary
+S3 delete may be permanent.

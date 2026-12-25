@@ -2,17 +2,20 @@
 set -euo pipefail
 umask 077
 [[ "${BACKEND:-auto}" =~ ^(auto|github|colab)$ ]]
-[[ "${PHASE:-production}" =~ ^(production|download)$ ]]
-: "${RCLONE_CONFIG_CONTENT:?Add the dedicated Drive config as MANHWA_RCLONE_CONFIG}"
-if [[ "${PHASE:-production}" == production ]]; then
+[[ "${PHASE:-production}" =~ ^(production|download|smoke)$ ]]
+if [[ "${PHASE:-production}" != download ]]; then
     : "${NVIDIA_API_KEY:?Add NVIDIA_API_KEY to this repository}"
     : "${GEMINI_API_KEY:?Add GEMINI_API_KEY to this repository}"
 fi
 scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
 export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
 export RCLONE_CONFIG="$scratch/drive.conf"
-printf '%s' "$RCLONE_CONFIG_CONTENT" > "$RCLONE_CONFIG"
-unset RCLONE_CONFIG_CONTENT
+python .github/scripts/configure_storage.py "$RCLONE_CONFIG"
+unset RCLONE_CONFIG_CONTENT BLOMP_ACCESS_KEY_ID BLOMP_SECRET_ACCESS_KEY BLOMP_CRYPT_PASSWORD
+if [[ "${STORAGE_BACKEND:-drive}" == blomp ]]; then
+    export DRIVE_REMOTE=manhwa-blomp:
+fi
 base="${DRIVE_REMOTE%/}"
 [[ "$base" =~ ^[A-Za-z0-9_-]+:$ ]]
 rclone config dump | python -c 'import json,sys; config=json.load(sys.stdin); sys.exit(0 if config.get(sys.argv[1],{}).get("type")=="crypt" else "Production requires a dedicated rclone crypt remote.")' "${base%:}"
@@ -36,7 +39,18 @@ finish() {
 trap finish EXIT
 cp -R recap requirements.txt "$prod/"
 cp recap.cloud.toml "$prod/recap.toml"
-QUEUE_ID=$(python .github/scripts/production_status.py claim "$prod/recap.toml")
+smoke=0
+if [[ "${PHASE:-production}" == smoke ]]; then
+    smoke=1
+    export PHASE=production BACKEND=github MANHWA_YOUTUBE_ENABLED=0
+    unset SUPABASE_URL SUPABASE_SECRET_KEY SUPABASE_OWNER_ID
+    [[ "$base" == manhwa-blomp: && "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+    state="${base}manhwa-production/smoke/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+    python .github/scripts/blomp_smoke.py config "$prod/recap.toml"
+    QUEUE_ID=""
+else
+    QUEUE_ID=$(python .github/scripts/production_status.py claim "$prod/recap.toml")
+fi
 export QUEUE_ID
 if [[ -n "$QUEUE_ID" ]]; then
     [[ "$QUEUE_ID" =~ ^[a-f0-9-]{36}$ ]]
@@ -51,10 +65,21 @@ elif grep -Fq 'example.org/replace-with-your-series' "$prod/recap.toml"; then
     exit 0
 fi
 
-# Keep the source and worker state in different Drive folders.
+storage_check=(cryptcheck)
+if [[ "$base" == manhwa-blomp: ]]; then
+    export MANHWA_VERIFY_DOWNLOAD=1
+    storage_check=(check --download)
+fi
+
+# Keep the source and worker state in different folders.
 # Optional mirror: an ordered chapter folder under manhwa-production/source.
 rclone mkdir "$state/source"
 rclone mkdir "$state/output"
+if [[ "$smoke" == 1 ]]; then
+    mirror="${base}manhwa-production/smoke-source/log-into-the-future"
+    rclone mkdir "$mirror"
+    rclone copy "$mirror" "$prod/data/cloud-source"
+fi
 rclone copy "$state/source" "$prod/data/cloud-source"
 if [[ -z "$(find "$prod/data/cloud-source" -type f -print -quit)" ]]; then
     rmdir "$prod/data/cloud-source"
@@ -114,7 +139,9 @@ elif [[ "$BACKEND" != github && -n "${COLAB_ADC_JSON:-}${COLAB_ADC_JSON_2:-}${CO
 fi
 if [[ "${PHASE:-production}" == production && "$ran_colab" == 0 ]]; then
     export BACKEND=github
-    (cd "$prod" && exec timeout --kill-after=30s 235m python -m recap series --config recap.toml --out output --until-done --narrate --combine) >"$scratch/worker.log" 2>&1 &
+    worker_window=235m
+    if [[ "$smoke" == 1 ]]; then worker_window=45m; fi
+    (cd "$prod" && exec timeout --kill-after=30s "$worker_window" python -m recap series --config recap.toml --out output --until-done --narrate --combine) >"$scratch/worker.log" 2>&1 &
     job=$!
     (
         while kill -0 "$job" 2>/dev/null; do
@@ -145,12 +172,20 @@ if [[ "${PHASE:-production}" == production && "$ran_colab" == 0 ]]; then
     wait "$checkpoints" 2>/dev/null || true
 fi
 
+if [[ "$smoke" == 1 ]]; then
+    if [[ "$status" == 0 ]]; then
+        python .github/scripts/blomp_smoke.py record "$prod/output"
+    elif grep -Eq 'weebcentral.com returned HTTP 403|No saved catalogue or local mirror' "$scratch/worker.log"; then
+        echo "Source access is blocked. A verified local chapter mirror is required."
+    fi
+fi
+
 # Publish media/cache first. A restored receipt must never point to an incomplete upload.
 rclone copy "$prod/output" "$state/output" --exclude '/checkpoint/**' "${cache_filter[@]}"
-rclone cryptcheck "$prod/output" "$state/output" --one-way --exclude '/checkpoint/**' "${cache_filter[@]}"
+rclone "${storage_check[@]}" "$prod/output" "$state/output" --one-way --exclude '/checkpoint/**' "${cache_filter[@]}"
 if [[ -d "$prod/output/checkpoint" ]]; then
     rclone copy "$prod/output/checkpoint" "$state/output/checkpoint"
-    rclone cryptcheck "$prod/output/checkpoint" "$state/output/checkpoint" --one-way
+    rclone "${storage_check[@]}" "$prod/output/checkpoint" "$state/output/checkpoint" --one-way
 fi
 if [[ "${GITHUB_RUN_ID:-}" =~ ^[0-9]+$ && "${GITHUB_RUN_ATTEMPT:-}" =~ ^[0-9]+$ ]]; then
     rclone copyto "$scratch/worker.log" "$state/logs/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.txt"
@@ -202,7 +237,7 @@ with Path(sys.argv[1]).open("rb") as f:
 print(data.get("release",{}).get("title") or "Full story")
 PY
         )" || status=$?
-    if [[ "$status" == 0 && "${MANHWA_CLEAN_AFTER_UPLOAD:-0}" == 1 ]]; then
+    if [[ "$status" == 0 && "${MANHWA_CLEAN_AFTER_UPLOAD:-0}" == 1 && "$base" != manhwa-blomp: ]]; then
         rclone delete "$state/output" --include '/videos/*/*/cache/**' \
             --include '/videos/*/*/ingest/**' --include '/sources/**' \
             --drive-use-trash=true || status=$?

@@ -1,4 +1,6 @@
 """Verify and privately publish a completed compilation with a durable receipt."""
+from .checkpoint import storage_check
+
 import argparse
 import hashlib
 import json
@@ -142,7 +144,7 @@ def main():
                     target = args.remote.rstrip("/") + "/" + packaged.parent.relative_to(args.output).as_posix()
                     subprocess.run(["rclone","copyto",str(packaged),target+"/"+packaged.name],
                                    check=True,capture_output=True)
-                    subprocess.run(["rclone","cryptcheck",str(packaged.parent),target,
+                    subprocess.run(["rclone",*storage_check(),str(packaged.parent),target,
                                     "--one-way","--include","/"+packaged.name],check=True,capture_output=True)
                 item = packaged
             _,first,last = volume.split("-")
@@ -152,7 +154,7 @@ def main():
     def checkpoint(path):
         remote = args.remote.rstrip("/")+"/checkpoint/releases/"+path.name
         subprocess.run(["rclone","copyto",str(path),remote],check=True,capture_output=True)
-        subprocess.run(["rclone","cryptcheck",str(path.parent),remote.rsplit("/",1)[0],
+        subprocess.run(["rclone",*storage_check(),str(path.parent),remote.rsplit("/",1)[0],
                         "--include","/"+path.name,"--one-way"],check=True,capture_output=True)
     with AuthorizedSession(Credentials.from_authorized_user_info(json.loads(os.environ["YOUTUBE_TOKEN_JSON"]))) as client:
         for item,name,title,description in release_items:
