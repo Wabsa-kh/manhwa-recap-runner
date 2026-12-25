@@ -2,7 +2,7 @@ import json
 import unittest
 from unittest.mock import Mock, patch
 
-from recap.google import Gemini, ULTRA
+from recap.google import DRAFT_SCHEMA, Gemini, OMNI, ULTRA
 from recap.nim import TemporaryServiceLimit
 from recap.story import draft_scenes
 
@@ -45,4 +45,7 @@ class SceneDraftTest(unittest.TestCase):
                 self.assertEqual(client.ask("draft-scene", ULTRA, [{"role": "user", "content": "Draft."}],
                                            lambda result: None), {"beats": []})
             self.assertEqual(post.call_count, 3)
+            self.assertEqual([call.args[1] for call in post.call_args_list], [ULTRA, OMNI, OMNI])
+            self.assertEqual(post.call_args.args[2]["generationConfig"]["responseJsonSchema"], DRAFT_SCHEMA)
+            self.assertEqual([call["model"] for call in client.calls], [OMNI, OMNI])
             self.assertEqual([call.args[0] for call in sleep.call_args_list], [3, 12])

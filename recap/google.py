@@ -30,6 +30,31 @@ EVIDENCE_SCHEMA = {
     }}},
     "required": ["items"],
 }
+DRAFT_FIELDS = ("id", "line", "transition", "motion", "mood", "camera_focus",
+                "background", "layout", "picture_note")
+STRING_LIST = {"type": "array", "items": {"type": "string"}}
+
+
+def object_list(properties, required):
+    return {"type": "array", "items": {"type": "object", "properties": properties, "required": required}}
+
+
+DRAFT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "beats": object_list({
+            **{name: {"type": "string"} for name in DRAFT_FIELDS},
+            "refs": STRING_LIST, "panels": STRING_LIST, "tilt": {"type": "boolean"},
+            "cutaway": {"type": ["string", "null"]}, "reveal_at": {"type": "number"},
+        }, ["id", "line", "refs"]),
+        "memory": object_list({"fact": {"type": "string"}, "refs": STRING_LIST}, ["fact", "refs"]),
+        "open_threads": object_list({
+            "id": {"type": "string"}, "question": {"type": "string"}, "refs": STRING_LIST,
+        }, ["id", "question", "refs"]),
+        "resolved_threads": object_list({"id": {"type": "string"}, "refs": STRING_LIST}, ["id", "refs"]),
+    },
+    "required": ["beats", "memory"],
+}
 
 
 def keys():
@@ -116,16 +141,21 @@ class Gemini:
         if path.is_file():
             saved = json.loads(path.read_text(encoding="utf-8"))
             check(saved["result"])
-            self.calls.append({"stage": stage, "model": model, "cached": True, "seconds": 0, "attempts": 0, "usage": {}})
+            self.calls.append({"stage": stage, "model": saved.get("model", model),
+                               "cached": True, "seconds": 0, "attempts": 0, "usage": {}})
             return saved["result"]
         if stage in {"vision", "verify"}:
             body["generationConfig"]["responseJsonSchema"] = EVIDENCE_SCHEMA
+        elif stage == "draft-scene":
+            body["generationConfig"]["responseJsonSchema"] = DRAFT_SCHEMA
         started = time.monotonic()
+        active_model = model
         retry_delays = iter((3, 12)) if stage == "draft-scene" else iter(())
         for attempt in range(min(3, format_attempts)):
             while True:
                 try:
-                    response = post(f"/models/{model}:generateContent", model, body, (10, 55 if stage == "draft-scene" else 85))
+                    response = post(f"/models/{active_model}:generateContent", active_model, body,
+                                    (10, 45 if stage == "draft-scene" else 85))
                 except TemporaryServiceLimit:
                     delay = next(retry_delays, None)
                     if delay is None:
@@ -136,6 +166,9 @@ class Gemini:
                     delay = next(retry_delays, None)
                     if delay is None:
                         break
+                if stage == "draft-scene" and active_model != OMNI:
+                    active_model = OMNI
+                    note("Gemini writer unavailable. Trying Flash-Lite for this scene.")
                 note(f"Google {stage} service interruption. Retrying this scene in {delay} seconds.")
                 time.sleep(delay)
             if response.status_code == 413 and can_split:
@@ -163,7 +196,7 @@ class Gemini:
                      "completion_tokens": meta.get("candidatesTokenCount", 0),
                      "total_tokens": meta.get("totalTokenCount", 0)}
             elapsed = round(time.monotonic()-started, 2)
-            save_json(path, {"model": model, "elapsed_s": elapsed, "usage": usage, "result": result})
-            self.calls.append({"stage": stage, "model": model, "cached": False, "seconds": elapsed,
+            save_json(path, {"model": active_model, "elapsed_s": elapsed, "usage": usage, "result": result})
+            self.calls.append({"stage": stage, "model": active_model, "cached": False, "seconds": elapsed,
                                "attempts": attempt+1, "usage": usage})
             return result
