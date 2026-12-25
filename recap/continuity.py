@@ -5,7 +5,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import unicodedata
 
-from .nim import ULTRA, save_json
+from .google import ULTRA
+from .nim import save_json
 
 
 CHAPTER_PROMPT = """You are selecting the evidence a comic recap editor must inspect at full

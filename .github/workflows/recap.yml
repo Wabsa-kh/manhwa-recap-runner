@@ -117,21 +117,14 @@ jobs:
       - name: Read episodes and build the recap
         if: inputs.source != 'config'
         env:
-          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
-          GEMINI_API_KEY: ${{ inputs.narrate && secrets.GEMINI_API_KEY || '' }}
+          MANHWA_GOOGLE_KEYS_JSON: ${{ secrets.MANHWA_GOOGLE_KEYS_JSON }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           RECAP_NARRATION: ${{ inputs.narrate && '1' || '0' }}
           SERIES: ${{ steps.source.outputs.folder }}
           BEATS: ${{ inputs.beats_per_chapter }}
           WORKERS: ${{ inputs.workers }}
         run: |
-          if [[ -z "$NVIDIA_API_KEY" ]]; then
-            echo "Set the NVIDIA_API_KEY Actions secret to run the model stage."
-            exit 1
-          fi
-          if [[ "$RECAP_NARRATION" == "1" && -z "$GEMINI_API_KEY" ]]; then
-            echo "Set GEMINI_API_KEY in Actions secrets for narrated renders."
-            exit 1
-          fi
+          [[ -n "${MANHWA_GOOGLE_KEYS_JSON:-}${GEMINI_API_KEY:-}" ]] || { echo "Connect Google model credentials."; exit 2; }
           python -m recap run --source "$SERIES" --out "$RUNNER_TEMP/recap-result" --beats-per-chapter "$BEATS" --workers "$WORKERS"
       - name: Restore the previous series checkpoint
         if: inputs.source == 'config' && inputs.previous_run != ''
@@ -149,14 +142,14 @@ jobs:
         if: inputs.source == 'config'
         timeout-minutes: 155
         env:
-          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
-          GEMINI_API_KEY: ${{ inputs.narrate && secrets.GEMINI_API_KEY || '' }}
+          MANHWA_GOOGLE_KEYS_JSON: ${{ secrets.MANHWA_GOOGLE_KEYS_JSON }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           RECAP_NARRATION: ${{ inputs.narrate && '1' || '0' }}
           FINISH_SERIES: ${{ inputs.finish_series }}
           PREVIOUS: ${{ inputs.previous_run }}
         run: |
-          if [[ "$RECAP_NARRATION" == "1" && -z "$GEMINI_API_KEY" ]]; then
-            echo "Set GEMINI_API_KEY in Actions secrets for narrated renders."
+          if [[ -z "${MANHWA_GOOGLE_KEYS_JSON:-}${GEMINI_API_KEY:-}" ]]; then
+            echo "Connect Google model credentials in Actions secrets."
             exit 1
           fi
           args=()

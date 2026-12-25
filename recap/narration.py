@@ -2,7 +2,8 @@
 import json
 from pathlib import Path
 
-from .nim import NIM, ULTRA, save_json
+from .google import Gemini, ULTRA
+from .nim import save_json
 from .pacing import word_count
 
 
@@ -23,6 +24,11 @@ place or ordinary routine can do the same job. For a later part, briefly connect
 last confirmed event and continue from there. Never tell a twist before it appears.
 Use cause and consequence where the source supports it. Give a turning point space for
 one extra detail or reaction. Let connective moments go by quickly.
+Tell a scene through what the character wanted, the obstacle they met, and the
+choice they made when those beats are in the evidence. Build tension by holding
+back the payoff until the picture reveals it. Vary the rhythm: a short line can
+land the surprise; a longer line can explain a meaningful tradeoff. Leave facial
+expressions to the art unless the character says what they feel.
 Closing: complete the last shown action and give its immediate result or consequence
 room to land. If the source leaves something open, describe the position the characters
 are actually in. Never guess the next scene. The subscribe message and sign-off are
@@ -115,7 +121,7 @@ def edit_saved(folder):
     obs = {r["id"]: r for r in read("observations.json")}
     obs.update(checked)
     notes = read("editor-notes.json") if (out/"editor-notes.json").exists() else []
-    finish_voice(NIM(out/"cache"), story["beats"], obs, checked, notes, story.get("target_words"))
+    finish_voice(Gemini(out/"cache"), story["beats"], obs, checked, notes, story.get("target_words"))
     story["words"] = sum(word_count(b["line"]) for b in story["beats"])
     save_json(out/"story.json", story)
     if (out/"series-state.json").exists():

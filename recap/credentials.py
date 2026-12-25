@@ -83,26 +83,29 @@ def clear_key():
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Run a series with a privately entered NVIDIA key.")
+    from .google import keys
+
+    target = "ManhwaRecap/Gemini"
+    parser = argparse.ArgumentParser(description="Run a series with a privately entered Gemini key.")
     parser.add_argument("action", choices=("run", "save", "clear"))
     parser.add_argument("--config", type=Path, default=Path("recap.toml"))
     args = parser.parse_args()
     if args.action == "clear":
-        clear_key()
+        if not _vault().CredDeleteW(target, GENERIC, 0) and ctypes.get_last_error() != NOT_FOUND:
+            raise ctypes.WinError(ctypes.get_last_error())
         return 0
     if args.action == "save":
-        save_key(getpass.getpass("NVIDIA API key: "))
+        save_key(getpass.getpass("Gemini API key: "), target)
         return 0
-    key = get_key()
-    if not key:
+    if not keys():
         if not sys.stdin.isatty():
-            parser.error("Set NVIDIA_API_KEY in the environment for an unattended run.")
-        key = getpass.getpass("NVIDIA API key (hidden): ").strip()
+            parser.error("Set GEMINI_API_KEY for an unattended run.")
+        key = getpass.getpass("Gemini API key (hidden): ").strip()
         if not key:
-            parser.error("An NVIDIA key is required for the series run.")
+            parser.error("A Gemini key is required for the series run.")
         if sys.platform == "win32" and input("Save in Windows Credential Manager for later runs? [y/N] ").strip().lower() in {"y", "yes"}:
-            save_key(key)
-    os.environ["NVIDIA_API_KEY"] = key
+            save_key(key, target)
+        os.environ["GEMINI_API_KEY"] = key
     from .__main__ import main as recap_main
     recap_main(["series", "--config", str(args.config), "--until-done", "--combine"])
     return 0

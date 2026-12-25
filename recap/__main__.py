@@ -9,7 +9,8 @@ from pathlib import Path
 
 from .evidence import observe, verify_scenes
 from .ingest import ingest
-from .nim import NIM, TemporaryServiceLimit, save_json
+from .google import Gemini
+from .nim import TemporaryServiceLimit, save_json
 
 
 def metadata(source):
@@ -125,7 +126,7 @@ def main(argv=None):
                 fcntl.flock(lockfile, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
             raise RuntimeError("Another job is already using this output folder.") from exc
-        client = NIM(out / "cache")
+        client = Gemini(out / "cache")
         try:
             progress("download")
             manifest = ingest(source, out / "ingest", chapters=args.chapters, chapter_offset=args.chapter_offset)

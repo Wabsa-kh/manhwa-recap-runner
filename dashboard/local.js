@@ -134,7 +134,7 @@ async function refresh(force=false) {
     local = await response.json();
     control = local.control;
     $('connection').textContent = session ? 'Local worker ready · Hosted queue connected' : 'Local worker ready';
-    $('reading-status').textContent = local.nvidia?'NVIDIA ready on this PC.':'Connect an NVIDIA key to read and write.';
+    $('reading-status').textContent = local.gemini?'Gemini ready on this PC.':'Connect a Gemini key to read and write.';
     $('voice-status').textContent = local.gemini?'Gemini voice ready on this PC.':'Connect a Gemini key for narration.';
     $('pause').textContent = local.paused?'Resume local queue':'Pause local queue';
     $('logout-hosted').hidden = !session;
@@ -487,20 +487,20 @@ $('cloud-check').onclick = () => perform(async()=>{
   const flags = [[blomp ? 'Blomp storage' : 'Drive',storageReady],
     ['Colab',state.secrets.some(s=>s.startsWith('MANHWA_COLAB_ADC'))],
     ['Supabase',names.has('MANHWA_SUPABASE_SECRET')&&values.MANHWA_SUPABASE_OWNER_ID&&values.MANHWA_SUPABASE_URL],
-    ['NVIDIA',names.has('NVIDIA_API_KEY')],['Gemini voice',names.has('GEMINI_API_KEY')],
+    ['Google models',names.has('MANHWA_GOOGLE_KEYS_JSON') || names.has('GEMINI_API_KEY')],
     ['YouTube',names.has('MANHWA_YOUTUBE_TOKEN_JSON')&&values.MANHWA_YOUTUBE_CHANNEL_ID],
     ['Daily production',values.MANHWA_PRODUCTION_ENABLED==='1']];
   entries('cloud-status',flags,([label,ready])=>card(label,ready?'Configured':'Needs setup','row'));
 },'cloud-message');
 async function refreshUsage() {
   entries('models',[
-    ['Page reading','NVIDIA Nemotron Nano Omni'],['Script and continuity','NVIDIA Nemotron Ultra'],
+    ['Page reading','Gemini 3.5 Flash-Lite'],['Script and continuity','Gemini 3.8 Flash'],
     ['Narration','Gemini 3.8 Flash TTS · Charon'],
   ],([stage,model])=>card(stage,model,'row'));
   if (!hostedOnly && control) await perform(async()=>{
     const counts = await request('/api/usage');
     entries('monthly',counts,row=>card(row.model,row.requests+' unique saved responses · '+row.input+' in / '+row.output+' out','row'),
-      'No validated local NVIDIA responses saved this month.');
+      'No validated local model responses saved this month.');
   });
 }
 if (hostedOnly) {

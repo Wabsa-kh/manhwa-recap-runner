@@ -25,6 +25,10 @@ def select(shot, previous, hint, fps):
         return PRESETS["dissolve"]
     if not shot["starts_beat"]:
         return PRESETS["cut"]
+    if shot.get("mood") == "impact":
+        return PRESETS["cut"]
+    if shot.get("mood") == "aftermath" and min(shot["frames"], previous["frames"]) >= 3 * fps:
+        return PRESETS["dissolve"]
     if shot["motion"] == "scroll":
         return PRESETS["glide-down"]
     return PRESETS["cut"]

@@ -75,6 +75,7 @@ class Queue:
         self.current = None
         self.closing = False
         self.gemini = get_key(VOICE_TARGET, "GEMINI_API_KEY")
+        self.google_pool = get_key("ManhwaRecap/GooglePool", "MANHWA_GOOGLE_KEYS_JSON")
         self.nvidia = get_key()
         for job in self.jobs:
             if job["status"] == "Running":
@@ -179,10 +180,10 @@ class Queue:
                 log = self.root/job["id"]/"worker.log"
                 log.parent.mkdir(exist_ok=True)
                 try:
-                    if not self.nvidia:
-                        raise ValueError("Connect the NVIDIA reading and writing key, then resume.")
+                    if not (self.google_pool or self.gemini):
+                        raise ValueError("Connect the Gemini key, then resume.")
                     env = {**os.environ, "GEMINI_API_KEY": self.gemini, "PYTHONUNBUFFERED": "1",
-                           **({"NVIDIA_API_KEY":self.nvidia} if self.nvidia else {}),
+                           "MANHWA_GOOGLE_KEYS_JSON": self.google_pool,
                            "RECAP_PROGRESS_FILE": str(log.parent/"progress.json"),
                            "RECAP_WARM_VOICE": "1",
                            "RECAP_NARRATION": "1" if job["narrate"] else "0"}
@@ -316,7 +317,7 @@ class Queue:
                 label = next((j["label"] for j in self.jobs if j["id"] in movie.parts), movie.parent.parent.name)
                 project = next((j["id"] for j in self.jobs if j["id"] in movie.parts), None)
                 library.append({"label": label, "file": relative, "project":project})
-            return {"jobs": rows, "library": library, "gemini": bool(self.gemini),
+            return {"jobs": rows, "library": library, "gemini": bool(self.gemini or self.google_pool),
                     "nvidia": bool(self.nvidia), "paused": bool(self.preferences.get("paused"))}
 
 

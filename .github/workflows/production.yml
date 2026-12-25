@@ -66,7 +66,7 @@ jobs:
           SUPABASE_URL: ${{ vars.MANHWA_SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.MANHWA_SUPABASE_SECRET }}
           SUPABASE_OWNER_ID: ${{ vars.MANHWA_SUPABASE_OWNER_ID }}
-          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          MANHWA_GOOGLE_KEYS_JSON: ${{ secrets.MANHWA_GOOGLE_KEYS_JSON }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           YOUTUBE_TOKEN_JSON: ${{ secrets.MANHWA_YOUTUBE_TOKEN_JSON }}
           YOUTUBE_CHANNEL_ID: ${{ vars.MANHWA_YOUTUBE_CHANNEL_ID }}

@@ -1,0 +1,140 @@
+"""Gemini vision, writing and speech with a process-wide credential pool."""
+
+import hashlib
+import json
+import os
+import re
+import threading
+import time
+from pathlib import Path
+from urllib.parse import unquote_to_bytes
+
+import requests
+
+from .credentials import get_key
+from .nim import InvalidOutput, SplitInput, TemporaryServiceLimit, json_result, save_json
+from .progress import note
+
+OMNI = os.getenv("MANHWA_GOOGLE_READER", "gemini-3.5-flash-lite")
+ULTRA = os.getenv("MANHWA_GOOGLE_WRITER", "gemini-3.8-flash")
+BASE = "https://generativelanguage.googleapis.com/v1beta"
+_lock = threading.Lock()
+_available = {}
+
+
+def keys():
+    raw = os.getenv("MANHWA_GOOGLE_KEYS_JSON", "")
+    if not raw and not os.getenv("GEMINI_API_KEY"):
+        raw = get_key("ManhwaRecap/GooglePool", "MANHWA_GOOGLE_KEYS_JSON")
+    values = json.loads(raw) if raw else []
+    if not isinstance(values, list) or any(not isinstance(key, str) or not key.strip() for key in values):
+        raise ValueError("Manhwa Google pool must be a JSON array of API keys.")
+    if values:
+        return list(dict.fromkeys(key.strip() for key in values))
+    key = get_key("ManhwaRecap/Gemini", "GEMINI_API_KEY")
+    return [key] if key else []
+
+
+def post(route, model, body, timeout):
+    pool = keys()
+    if not pool:
+        raise ValueError("Connect a Gemini API key or a Manhwa Google key pool.")
+    remaining = set(pool)
+    response = None
+    while remaining:
+        with _lock:
+            now = time.monotonic()
+            key = min(remaining, key=lambda key: (_available.get((model, key), 0), pool.index(key)))
+            slot = _available.get((model, key), 0)
+            if slot > now + 20:
+                break
+            _available[model, key] = max(now, slot) + 12
+        time.sleep(max(0, slot-now))
+        remaining.remove(key)
+        try:
+            response = requests.post(BASE + route, headers={"x-goog-api-key": key}, json=body, timeout=timeout)
+        except (requests.Timeout, requests.ConnectionError):
+            note("Google connection timed out. Trying another configured key.")
+            response = None
+            continue
+        if response.status_code not in {401, 403, 404, 429}:
+            return response
+        retry = response.headers.get("Retry-After", "")
+        cooldown = max(60, int(retry)) if retry.isdecimal() else 90
+        with _lock:
+            _available[model, key] = time.monotonic() + cooldown
+        note(f"Google HTTP {response.status_code}. Trying another available key.")
+    if response is not None and response.status_code in {401, 403, 404}:
+        raise RuntimeError(f"Google returned HTTP {response.status_code} for the available keys. Check model access.")
+    raise TemporaryServiceLimit("Google keys are cooling down or the service could not be reached. Saved work can resume.")
+
+
+class Gemini:
+    def __init__(self, cache):
+        self.cache = Path(cache)
+        self.calls = []
+
+    def ask(self, stage, model, messages, check, *, tokens=2000, reasoning=160, can_split=False,
+            format_attempts=8):
+        if not re.fullmatch(r"gemini-[a-z0-9.-]+", model):
+            raise ValueError("Invalid Gemini model ID.")
+        parts, instructions = [], []
+        for message in messages:
+            content = message["content"]
+            if message["role"] == "system":
+                instructions.append({"text": content})
+            elif isinstance(content, str):
+                parts.append({"text": content})
+            else:
+                for item in content:
+                    if item["type"] == "text":
+                        parts.append({"text": item["text"]})
+                    else:
+                        uri = item["image_url"]["url"]
+                        prefix, _, data = uri.partition(",")
+                        if prefix not in {"data:image/jpeg;base64", "data:image/png;base64", "data:image/webp;base64"} or not data:
+                            raise ValueError("Gemini evidence requires inline image bytes.")
+                        parts.append({"inlineData": {"mimeType": prefix[5:-7], "data": unquote_to_bytes(data).decode("ascii")}})
+        body = {"contents": [{"role": "user", "parts": parts}],
+                "generationConfig": {"temperature": 0.25, "maxOutputTokens": tokens + 1024,
+                                     "responseMimeType": "application/json",
+                                     "thinkingConfig": {"thinkingLevel": "LOW"}}}
+        if instructions:
+            body["systemInstruction"] = {"parts": instructions}
+        stamp = hashlib.sha256(json.dumps([model, body], sort_keys=True).encode()).hexdigest()
+        path = self.cache / stage / f"{stamp}.json"
+        if path.is_file():
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            check(saved["result"])
+            self.calls.append({"stage": stage, "model": model, "cached": True, "seconds": 0, "attempts": 0, "usage": {}})
+            return saved["result"]
+        started = time.monotonic()
+        for attempt in range(min(3, format_attempts)):
+            response = post(f"/models/{model}:generateContent", model, body, (10, 85))
+            if response.status_code == 413 and can_split:
+                raise SplitInput("Google requested a smaller image payload.")
+            if response.status_code in {408, 500, 502, 503, 504}:
+                raise TemporaryServiceLimit(f"Google returned HTTP {response.status_code}. Saved work can resume.")
+            if not response.ok:
+                raise RuntimeError(f"Google {stage} returned HTTP {response.status_code}.")
+            try:
+                answer = response.json()
+                output = answer["candidates"][0]["content"]["parts"]
+                result = json_result("".join(p.get("text", "") for p in output if not p.get("thought")))
+                check(result)
+            except (KeyError, IndexError, TypeError, ValueError, AttributeError) as error:
+                if can_split:
+                    raise SplitInput("The Gemini result could not be matched to the images.") from error
+                if attempt + 1 >= min(3, format_attempts):
+                    raise InvalidOutput(str(error)) from error
+                body["contents"][0]["parts"] = [*parts, {"text": f"Return the complete JSON and correct this issue: {str(error)[:220]}"}]
+                continue
+            meta = answer.get("usageMetadata", {})
+            usage = {"prompt_tokens": meta.get("promptTokenCount", 0),
+                     "completion_tokens": meta.get("candidatesTokenCount", 0),
+                     "total_tokens": meta.get("totalTokenCount", 0)}
+            elapsed = round(time.monotonic()-started, 2)
+            save_json(path, {"model": model, "elapsed_s": elapsed, "usage": usage, "result": result})
+            self.calls.append({"stage": stage, "model": model, "cached": False, "seconds": elapsed,
+                               "attempts": attempt+1, "usage": usage})
+            return result

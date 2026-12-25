@@ -76,7 +76,7 @@
  </div>
  <div class="cards">
   <section class="panel" data-local-only><h2>Local connections</h2>      <p id="reading-status"></p>
-      <form id="reading-key"><label>NVIDIA API key <input name="key" type="password" autocomplete="off" required></label><label class="check"><input type="checkbox" name="remember"> Remember on this PC</label><button>Connect reader</button></form>
+      <form id="reading-key" hidden><label>Legacy reader key <input name="key" type="password" autocomplete="off" required></label><label class="check"><input type="checkbox" name="remember"> Remember on this PC</label><button>Connect reader</button></form>
       <p id="voice-status"></p>
       <form id="key"><label>Gemini API key <input name="key" type="password" autocomplete="off" required></label><label class="check"><input type="checkbox" name="remember"> Remember on this PC</label><button>Connect voice</button></form>
 </section>
@@ -99,7 +99,7 @@
           <h3>Install a connection</h3>
           <form id="cloud-secret">
             <div class="form-pair">
-              <label>Connection <select name="kind"><option value="drive">Encrypted Drive config</option><option value="colab">Colab OAuth file</option><option value="reader">NVIDIA API key</option><option value="voice">Gemini voice key</option><option value="supabase">Supabase server key</option><option value="youtube">YouTube OAuth file</option></select></label>
+              <label>Connection <select name="kind"><option value="drive">Encrypted Drive config</option><option value="colab">Colab OAuth file</option><option value="voice">Gemini API key</option><option value="supabase">Supabase server key</option><option value="youtube">YouTube OAuth file</option></select></label>
               <label id="import-slot">Colab account <select name="slot"><option value="primary">Primary</option><option value="2">Account 2</option><option value="3">Account 3</option></select></label>
             </div>
             <label id="cloud-file">Private config file <input name="file" type="file" accept=".conf,.json,.txt"></label>

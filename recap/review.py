@@ -2,7 +2,7 @@
 import json
 from copy import deepcopy
 
-from .nim import ULTRA
+from .google import ULTRA
 
 
 def review_chapter(client, packet, check):

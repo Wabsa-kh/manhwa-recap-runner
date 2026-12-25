@@ -3,7 +3,8 @@ import json
 from pathlib import Path
 
 from .continuity import carry_threads, chapter_boundary, visible_cast
-from .nim import ULTRA, save_json
+from .google import ULTRA
+from .nim import save_json
 from .pacing import word_count
 
 
@@ -181,6 +182,11 @@ def write_story(client, manifest, observations, out, target, outline, verified, 
             "Choose motion hold for dialogue, push for a detail, pull for a setting, or scroll "
             "for a tall panel. With a cutaway, use reveal_at between 0.22 and 0.78 to show the "
             "next picture just ahead of its spoken mention. "
+            "Direct the beat with intent: mark mood as quiet, discovery, pressure, impact, or aftermath. "
+            "Use face or action as camera_focus when the picture clearly supports it; use environment for scale. "
+            "Reserve tilt for a single moment of physical instability. Keep the opening and reactions readable. "
+            "Let a decisive panel breathe, then use shorter connective pictures. Use a direct cut to land a "
+            "surprise, a gentle drift for discovery, and a soft dissolve when the location or time changes. "
             "Use a subdued blurred background on a few illustrated action beats. Use vertical "
             "layout to let a single tall reveal fill the height. Begin the opening with a hold. "
             "Set transition to auto unless a motivated link is clear. Use dissolve for reflection, "
@@ -205,7 +211,7 @@ def write_story(client, manifest, observations, out, target, outline, verified, 
             "other characters and never use outside knowledge. Track newly confirmed names, "
             "relationships, time jumps, locations, material mysteries in memory with scene references. "
             'Output JSON only: {"beats":[{"id":"current art scene ID","refs":["all supporting IDs including id"],'
-            '"line":"voice-over sentence","cutaway":null,"panels":[],"reveal_at":0.45,"transition":"auto","motion":"hold","background":"paper or blur","layout":"auto or vertical","picture_note":"what the picture communicates"}],"memory":[{"fact":"confirmed fact or explicitly open question",'
+            '"line":"voice-over sentence","cutaway":null,"panels":[],"reveal_at":0.45,"transition":"auto","motion":"hold","mood":"quiet","camera_focus":"face","tilt":false,"background":"paper or blur","layout":"auto or vertical","picture_note":"what the picture communicates"}],"memory":[{"fact":"confirmed fact or explicitly open question",'
             '"refs":["current chapter IDs"]}],"open_threads":[{"id":"current scene ID","question":"unresolved setup","refs":["current scene ID"]}],'
             '"resolved_threads":[{"id":"prior thread ID","refs":["current scene ID"]}]}. Ordered picture IDs are mandatory.'
         )

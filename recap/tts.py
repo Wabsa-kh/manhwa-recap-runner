@@ -10,13 +10,11 @@ import time
 import wave
 
 import numpy as np
-import requests
-
+from .google import keys, post
 from .nim import TemporaryServiceLimit
 
 
 MODEL = "gemini-3.8-flash-tts"
-ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/interactions"
 RATE = 24000
 
 
@@ -55,7 +53,6 @@ class Narrator:
     def __init__(self, cache, wpm):
         self.cache = Path(cache)
         self.cache.mkdir(parents=True, exist_ok=True)
-        self.key = os.environ.get("GEMINI_API_KEY", "").strip()
         self.style = (f"One steady conversational English narrator. Aim for {wpm} words per minute. "
                       "Speak clearly with short natural pauses. Use the same voice for quoted lines.")
 
@@ -81,16 +78,12 @@ class Narrator:
             speech = pcm(wav)
             _write_audio(target, wav)
             return speech
-        if not self.key:
+        if not keys():
             raise ValueError("Set GEMINI_API_KEY to generate uncached narration.")
         from .progress import note
 
         for attempt in range(5):
-            try:
-                response = requests.post(ENDPOINT, headers={"x-goog-api-key": self.key},
-                                         json=payload, timeout=(15, 90))
-            except (requests.Timeout, requests.ConnectionError):
-                response = None
+            response = post("/interactions", MODEL, payload, (10, 85))
             if response is not None and response.ok:
                 result = response.json()
                 audio = [part["data"] for step in result.get("steps", [])

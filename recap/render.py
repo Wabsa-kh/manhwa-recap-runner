@@ -194,11 +194,14 @@ def _clock(frames):
 
 def _motion(shot):
     mode = shot.get("motion", "hold")
+    focus = shot.get("camera_focus")
+    anchor = {"face": .36, "action": .58, "environment": .5}.get(focus, .48) if isinstance(focus, str) else .48
     return {
         "hold": ((1.0, 1.0), .5, (.5, .5)),
-        "push": ((1.0, 1.045), .5, (.48, .48)),
-        "pull": ((1.045, 1.0), .5, (.48, .48)),
-        "scroll": ((1.16, 1.16), .5, (.10, .90)),
+        "push": ((1.0, 1.045), .5, (anchor, anchor)),
+        "pull": ((1.045, 1.0), .5, (anchor, anchor)),
+        "drift": ((1.035, 1.035), .5, (.32, .64)),
+        "scroll": ((1.12, 1.12), .5, (.14, .86)),
     }.get(mode, ((1.0, 1.0), .5, (.5, .5)))
 
 
@@ -566,16 +569,21 @@ def render(manifest, ingest_dir, story, output, *, narrated=False):
                 main = regions[0][2]
                 default_motion = "push" if part and not retained else "hold"
                 motion = beat.get("reveal_motion" if part else "motion", default_motion)
+                mood = beat.get("mood")
+                if not part and motion == "hold" and mood == "discovery" and nframes >= 2 * FPS:
+                    motion = "drift"
+                if part and mood in ("quiet", "aftermath"):
+                    motion = "hold"
                 if motion == "scroll" and (retained or main.height <= main.width * 1.2):
                     motion = "hold"
                 shot = {"id":picture_id, "index":i, "chapter":chapter["name"], "line":line,
                         "frames":nframes, "start":cursor, "plate":plate_path, "pictured":pictured, "size":(width,height),
-                        "motion":motion,
+                        "motion":motion, "camera_focus":beat.get("camera_focus"), "mood":mood,
                         "starts_beat":part == 0, "sources":list(dict.fromkeys(media))}
                 if part == 0 and beat.get("orientation"):
                     shot["motion"] = "hold"
-                if part == 0 and beat.get("tilt") and nframes >= FPS:
-                    shot["tilt"] = .012
+                if part == 0 and beat.get("tilt") is True and mood == "impact" and nframes >= 2 * FPS:
+                    shot["tilt"] = .007
                 if directed:
                     if not shots:
                         shot["motion"] = "hold"

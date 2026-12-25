@@ -7,7 +7,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-from .nim import OMNI, SplitInput, save_json
+from .google import OMNI
+from .nim import SplitInput, save_json
 
 
 def board(scenes, root):

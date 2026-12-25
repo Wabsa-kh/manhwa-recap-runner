@@ -52,7 +52,7 @@ def readiness():
     names = {row["name"] for row in json.loads(gh(["secret","list","--json","name"]))}
     values = {row["name"]:row["value"] for row in json.loads(gh(["variable","list","--json","name,value"]))
               if row["name"] in VARIABLES and re.fullmatch(VARIABLES[row["name"]], row["value"])}
-    return {"secrets": sorted(names & (set(SECRET_NAMES.values()) | BLOMP_SECRETS | {"MANHWA_BLOMP_BUCKET", "MANHWA_COLAB_ADC_2", "MANHWA_COLAB_ADC_3"})),
+    return {"secrets": sorted(names & (set(SECRET_NAMES.values()) | BLOMP_SECRETS | {"MANHWA_GOOGLE_KEYS_JSON", "MANHWA_BLOMP_BUCKET", "MANHWA_COLAB_ADC_2", "MANHWA_COLAB_ADC_3"})),
             "settings":values}
 
 
@@ -113,10 +113,12 @@ def setting(name, value):
     status = readiness()
     installed = set(status["secrets"])
     if name == "MANHWA_PRODUCTION_ENABLED" and value == "1" and not {
-        SECRET_NAMES[k] for k in ("reader", "voice", "supabase")
+        SECRET_NAMES["supabase"]
     } <= installed:
-        raise ValueError("Connect NVIDIA, Gemini and Supabase before enabling the schedule.")
+        raise ValueError("Connect Supabase before enabling the schedule.")
     if name == "MANHWA_PRODUCTION_ENABLED" and value == "1":
+        if not {"MANHWA_GOOGLE_KEYS_JSON", "GEMINI_API_KEY"} & installed:
+            raise ValueError("Connect Google model credentials before enabling the schedule.")
         if status["settings"].get("MANHWA_STORAGE_BACKEND") == "blomp":
             bucket_saved = "MANHWA_BLOMP_BUCKET" in installed or status["settings"].get("MANHWA_BLOMP_BUCKET")
             if not BLOMP_SECRETS <= installed or not bucket_saved:

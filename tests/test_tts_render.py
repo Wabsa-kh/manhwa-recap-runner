@@ -34,7 +34,7 @@ class NarratedRenderTest(unittest.TestCase):
             manifest = {"chapters": [{"name": "Chapter 1", "scenes": scenes}]}
             story = {"beats": [{"id": "b", "panels": ["a", "b", "c"], "line": "She finally understood."}]}
             with patch.dict("os.environ", {"GEMINI_API_KEY": "test-placeholder"}), patch(
-                "recap.tts.requests.post") as post:
+                "recap.google.requests.post") as post:
                 post.return_value.ok = True
                 post.return_value.json.return_value = response
                 movie = render(manifest, root, story, root/"video", narrated=True)

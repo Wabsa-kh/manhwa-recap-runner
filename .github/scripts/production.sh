@@ -4,8 +4,7 @@ umask 077
 [[ "${BACKEND:-auto}" =~ ^(auto|github|colab)$ ]]
 [[ "${PHASE:-production}" =~ ^(production|download|smoke)$ ]]
 if [[ "${PHASE:-production}" != download ]]; then
-    : "${NVIDIA_API_KEY:?Add NVIDIA_API_KEY to this repository}"
-    : "${GEMINI_API_KEY:?Add GEMINI_API_KEY to this repository}"
+    [[ -n "${MANHWA_GOOGLE_KEYS_JSON:-}${GEMINI_API_KEY:-}" ]] || { echo "Connect Google model credentials."; exit 2; }
 fi
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
@@ -135,7 +134,7 @@ elif [[ "$BACKEND" != github && -n "${COLAB_ADC_JSON:-}${COLAB_ADC_JSON_2:-}${CO
         export BACKEND=colab
         ran_colab=1
         tar --exclude='__pycache__' --exclude='selections' -cf "$scratch/job.tar" -C "$prod" .
-        python -c 'import json,os,sys; json.dump({k:os.environ[k] for k in ("NVIDIA_API_KEY","GEMINI_API_KEY")},sys.stdout)' > "$scratch/model.json"
+        python -c 'import json,os,sys; json.dump({k:os.environ.get(k,"") for k in ("MANHWA_GOOGLE_KEYS_JSON","GEMINI_API_KEY")},sys.stdout)' > "$scratch/model.json"
         colab --auth adc upload -s "$session" "$scratch/job.tar" /content/manhwa-job.tar
         colab --auth adc upload -s "$session" "$scratch/model.json" /content/manhwa-model.json
         timeout 218m colab --auth adc exec -s "$session" -f .github/scripts/colab_production.py >"$scratch/worker.log" 2>&1 || status=$?
