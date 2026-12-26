@@ -91,6 +91,13 @@ jobs:
                       print(f"Worker recorded {error}.")
               for file, line, function in re.findall(r'/recap/([a-z_]+\.py)", line (\d+), in ([\w<>]+)', log)[-10:]:
                   print(f"Trace: {file}:{line} {function}")
+              for signal in sorted(set(re.findall(r"\b(SIGKILL|SIGSEGV|SIGTERM|SIGABRT|SIGBUS)\b", log))):
+                  print(f"Worker subprocess signal: {signal}.")
+              for count, total in re.findall(r"Read (\d+)/(\d+) evidence boards\.", log)[-1:]:
+                  print(f"Last completed evidence count: {count}/{total}.")
+              if "CalledProcessError" in log:
+                  for status in re.findall(r"returned non-zero exit status (\d+)", log)[-1:]:
+                      print(f"Model subprocess exit status: {status}.")
           else:
               print("The worker has not published its final diagnostic log yet.")
           PY
