@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import unicodedata
 
-from .google import ULTRA
+from .google import OMNI
 from .nim import save_json
 
 
@@ -89,7 +89,7 @@ def _chapter(client, chapter, observations):
                     raise ValueError(f"Use a literal character name present at {ref}, or omit that person")
 
     request = {"chapter": chapter["name"], "verify_count": [minimum, maximum], "evidence": rows}
-    result = client.ask("outline-chapter", ULTRA, [{"role": "system", "content": CHAPTER_PROMPT},
+    result = client.ask("outline-chapter", OMNI, [{"role": "system", "content": CHAPTER_PROMPT},
                         {"role": "user", "content": _compact(request)}], check, tokens=2700)
     return {"verify_ids": sorted(result["verify_ids"], key=ranks.get),
             "arc": sorted(result["arc"], key=lambda b: max(ranks[r] for r in b["refs"])),
@@ -283,7 +283,7 @@ def build_outline(client, manifest, observations, out, workers):
             if (mark.get("chapter"), mark.get("ref")) not in arcs:
                 raise ValueError("Each chronology marker must cite an arc in its own chapter")
 
-    merged = client.ask("outline-cast", ULTRA, [{"role": "system", "content": MERGE_PROMPT},
+    merged = client.ask("outline-cast", OMNI, [{"role": "system", "content": MERGE_PROMPT},
                         {"role": "user", "content": _compact(brief)}], check, tokens=2100)
     cast = _cast_rows(merged["cast"], occurrences, links, ranks)
     timeline = {}

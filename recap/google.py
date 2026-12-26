@@ -126,6 +126,7 @@ class Gemini:
             if response.status_code == 413 and can_split:
                 raise SplitInput("Google requested a smaller image payload.")
             if response.status_code in {408, 500, 502, 503, 504}:
+                note(f"Google {stage} returned HTTP {response.status_code}. Saving the session for retry.")
                 raise TemporaryServiceLimit(f"Google returned HTTP {response.status_code}. Saved work can resume.")
             if not response.ok:
                 raise RuntimeError(f"Google {stage} returned HTTP {response.status_code}.")
