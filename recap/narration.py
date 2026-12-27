@@ -7,24 +7,27 @@ from .nim import save_json
 from .pacing import word_count
 
 
-PROMPT = """Tell this as an entertaining story in plain third-person past tense. Treat the supplied
-beats as scenes in one continuous passage. Combine routine exchanges, vary sentence length, and
-carry the idea from one beat into the next. Prefer everyday verbs and contractions. Drop hype,
+PROMPT = """Tell this to a friend who has never read the comic. Use plain, welcoming English
+that sounds natural out loud. Use third-person past tense for the events. A brief opening
+introduction can use present tense. Treat the beats as one continuous passage. Combine routine exchanges,
+vary sentence length, and use simple links such as "back at home" when the listener needs to reorient.
+Let the spoken story make the illustrations easy to follow. Drop hype,
 swearing, poetic language, semicolons, chapter introductions and repeated explanations. Occasionally
 use a short quote only if the exact words are visible in the evidence.
 
 The pictures already tell part of the story. Skip visible gestures and scenery unless they
 change what happens. Say what someone asked, what they learned, why an action mattered when
 the source gives a reason, or what changed afterward. Leave room for a visual reveal.
-Explain one concrete rule, relationship, or stake in plain words when the viewer needs it.
-Connect it to what the character can do next. The narration may draw a clear consequence from
-two cited facts. Leave unexplained causes, motives, and outcomes open when the source does.
+When the comic uses an unfamiliar term, a brief plain-language explanation is enough if the
+source supports it. Describe what happened and what people said in your own words. Let listeners
+form their own impressions of the characters. Leave unanswered questions open.
 
 Apply the opening and closing guidance only to opening_id and closing_id.
-Opening: give a viewer who has never read this comic a person and a reason to care. Across
-the first two beats, set up the ordinary situation and the specific problem or ambition that
-will drive this chapter. A source-supported contrast or dilemma can open the story before
-the first visible action. Give enough context to understand that scene and withhold its payoff.
+Opening: ease the viewer in. Introduce the main character in everyday language, then give
+one or two lines of setup so a new viewer knows where we are and what kind of story this is.
+"This is [name]" can work when the evidence establishes the name. Start with a concrete
+situation or an intriguing detail already present in the chapter. Give the viewer time to
+get oriented before introducing another character, term or plot turn. Hold back the payoff.
 For a later part, briefly connect to the last confirmed event and continue from there.
 Use cause and consequence where the source supports it. Give a turning point space for
 one extra detail or reaction. Let connective moments go by quickly.

@@ -257,6 +257,7 @@ def _motion(shot):
         "push": ((1.0, shot.get("zoom_end", 1.045)), .5, (anchor, anchor)),
         "pull": ((1.045, 1.0), .5, (anchor, anchor)),
         "drift": ((1.035, 1.035), .5, (.32, .64)),
+        "pan": ((1.055, 1.055), .5, (anchor, anchor)),
         "scroll": ((1.12, 1.12), .5, (.14, .86)),
     }.get(mode, ((1.0, 1.0), .5, (.5, .5)))
 
@@ -268,10 +269,11 @@ def _encode(shot, path, directory, incoming=None, previous=None):
     progress = f"on/{max(1, frames-1)}"
     ease = f"(0.5-0.5*cos(PI*({progress})))"
     zoom = f"{start}+({end}-{start})*{ease}"
+    horizontal = f"(.18+.58*{ease})" if shot.get("motion") == "pan" else str(x)
     static = start == end == 1
     effects = ["fps=24"] if static else [
         f"format=yuv444p,scale={width*3}:{height*3}:flags=bicubic,"
-        f"zoompan=z='{zoom}':x='(iw-iw/zoom)*{x}':"
+        f"zoompan=z='{zoom}':x='(iw-iw/zoom)*{horizontal}':"
         f"y='(ih-ih/zoom)*({top}+({bottom}-{top})*{ease})':"
         f"d={frames}:s={width}x{height}:fps={FPS}"
     ]
