@@ -15,6 +15,10 @@ on:
         description: Re-render Chapter 1 with the current edit and saved narration
         type: boolean
         default: false
+      rewrite_story:
+        description: Rewrite and narrate the saved Chapter 1 story for editorial review
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -33,6 +37,9 @@ jobs:
           TESTING_RUN: ${{ inputs.testing_run }}
           STORY_ONLY: ${{ inputs.story_only }}
           REFRESH_VISUALS: ${{ inputs.refresh_visuals }}
+          REWRITE_STORY: ${{ inputs.rewrite_story }}
+          MANHWA_GOOGLE_KEYS_JSON: ${{ inputs.rewrite_story && secrets.MANHWA_GOOGLE_KEYS_JSON || '' }}
+          MANHWA_GOOGLE_WRITER: gemini-3.5-flash-lite
           STORAGE_BACKEND: blomp
           BLOMP_BUCKET: ${{ secrets.MANHWA_BLOMP_BUCKET }}
           BLOMP_ACCESS_KEY_ID: ${{ secrets.MANHWA_BLOMP_ACCESS_KEY_ID }}
@@ -57,7 +64,7 @@ jobs:
           python .github/scripts/blomp_smoke.py verify "$scratch/restored"
           movie=("$scratch/restored"/library/*/full-recap.mp4)
           suffix=
-          if [[ "$REFRESH_VISUALS" == true ]]; then
+          if [[ "$REFRESH_VISUALS" == true || "$REWRITE_STORY" == true ]]; then
             python -m pip install -r requirements.txt
             rclone --config "$scratch/source.conf" copy \
               "manhwa-blomp:manhwa-production/smoke/$TESTING_RUN/output" "$scratch/restored" \
@@ -69,20 +76,27 @@ jobs:
             shopt -s nullglob
             chapter=("$scratch/restored"/videos/*/chapters-0001-0001)
             [[ "${#chapter[@]}" == 1 ]]
-            python - "${chapter[0]}/story.json" <<'PY'
+            python - "${chapter[0]}/story.json" "$REWRITE_STORY" <<'PY'
           import json
           from pathlib import Path
           import sys
           path = Path(sys.argv[1])
           data = json.loads(path.read_text(encoding="utf8"))
           data.update(standalone=False, ending="off",
-                      editorial={"intro": "", "outro": "", "subscribe": False, "previous_recap": False})
+                      editorial={"intro": "", "outro": "", "include_cta": False, "previous_recap": False})
+          if sys.argv[2] == "true":
+              data["target_words"] = round((data.get("target_words") or data["words"]) * 1.12)
           path.write_text(json.dumps(data), encoding="utf8")
           PY
+            suffix=-reframed
+            if [[ "$REWRITE_STORY" == true ]]; then
+              python -m pip install 'faster-whisper==1.2.1'
+              python -m recap.narration "${chapter[0]}"
+              suffix=-story-edit
+            fi
             RECAP_WARM_VOICE=1 python -m recap render --out "${chapter[0]}" --narrate
             movie=("${chapter[0]}/video/recap.mp4")
             ffmpeg -nostdin -v error -xerror -i "${movie[0]}" -f null -
-            suffix=-reframed
           elif [[ "$STORY_ONLY" == true ]]; then
             rclone --config "$scratch/source.conf" copy \
               "manhwa-blomp:manhwa-production/smoke/$TESTING_RUN/output" "$scratch/restored" \

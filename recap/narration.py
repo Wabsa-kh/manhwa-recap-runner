@@ -7,21 +7,25 @@ from .nim import save_json
 from .pacing import word_count
 
 
-PROMPT = """Write the voice-over people will actually hear. A friend is telling the story in plain
-third-person past tense. Name the person, say what they did, then what happened. Prefer everyday
-verbs and contractions. Keep each sentence short. Put a full stop between actions. Drop hype,
+PROMPT = """Tell this as an entertaining story in plain third-person past tense. Treat the supplied
+beats as scenes in one continuous passage. Combine routine exchanges, vary sentence length, and
+carry the idea from one beat into the next. Prefer everyday verbs and contractions. Drop hype,
 swearing, poetic language, semicolons, chapter introductions and repeated explanations. Occasionally
 use a short quote only if the exact words are visible in the evidence.
 
 The pictures already tell part of the story. Skip visible gestures and scenery unless they
 change what happens. Say what someone asked, what they learned, why an action mattered when
 the source gives a reason, or what changed afterward. Leave room for a visual reveal.
+Explain one concrete rule, relationship, or stake in plain words when the viewer needs it.
+Connect it to what the character can do next. The narration may draw a clear consequence from
+two cited facts. Leave unexplained causes, motives, and outcomes open when the source does.
 
 Apply the opening and closing guidance only to opening_id and closing_id.
-Opening: give the viewer a person, a situation, and a concrete change. "One day" is fine
-when the source plainly begins with an incident; use it at most once. A specific time,
-place or ordinary routine can do the same job. For a later part, briefly connect to the
-last confirmed event and continue from there. Never tell a twist before it appears.
+Opening: give a viewer who has never read this comic a person and a reason to care. Across
+the first two beats, set up the ordinary situation and the specific problem or ambition that
+will drive this chapter. A source-supported contrast or dilemma can open the story before
+the first visible action. Give enough context to understand that scene and withhold its payoff.
+For a later part, briefly connect to the last confirmed event and continue from there.
 Use cause and consequence where the source supports it. Give a turning point space for
 one extra detail or reaction. Let connective moments go by quickly.
 Tell a scene through what the character wanted, the obstacle they met, and the
@@ -34,31 +38,44 @@ room to land. If the source leaves something open, describe the position the cha
 are actually in. Never guess the next scene. The subscribe message and sign-off are
 handled separately. Do not add either to the story.
 
-Each supplied beat needs one line for its picture. Facts in editor notes override the draft.
+Each supplied beat needs one spoken passage. It may bridge pictures or leave visual action
+unspoken. Facts in editor notes override the draft.
 Use the visible cues to settle names, numbers, who acted, whether the result was shown, and when.
 Never turn a wager into a win, a promise into an escape, or an unstarted test into a score.
 When a fact is uncertain, use the visible action instead. Keep the order, do not invent details,
-and connect adjacent lines naturally. Aim for the supplied word budget. Return JSON only as
-{"lines":{"exact beat id":"One or two plain spoken sentences."}}."""
+and connect adjacent lines naturally. Aim for the supplied word budget. Optionally name up to
+two eligible beat IDs in reaction_first when the later illustrated panel shows a reaction or
+detail from the same moment and is a better opening image. Keep the spoken events in sequence.
+Return JSON only as {"lines":{"exact beat id":"Spoken passage."},"reaction_first":[]}."""
 
 
 def finish_voice(client, beats, observations, verified, notes, target_words=None, *, previous=()):
     """Edit spoken lines in place; visual choices and citations remain associated with each beat."""
     total = len(beats)
-    for start in range(0, total, 30):
-        group = beats[start:start+30]
+    for start in range(0, total, 6):
+        group = beats[start:start+6]
         ids = [b["id"] for b in group]
         chapter_ids = {i.partition("-")[0] for i in ids}
         submitted = []
+        eligible = set()
         for beat in group:
             refs = list(dict.fromkeys([beat["id"], *beat["refs"]]))
             cues = [observations[r]["cue"][:190] for r in refs if r in observations]
             submitted.append([beat["id"], beat["line"], cues])
+            pair = beat.get("panels") or [beat["id"], beat.get("cutaway")]
+            if len(pair) == 2 and all(pair):
+                eligible.add(beat["id"])
         brief = {
             "words": round((target_words or total*18)*len(group)/total),
             "previous": [b["line"] for b in beats[max(0,start-2):start]] or list(previous)[-2:],
             "opening_id": ids[0] if start == 0 else None,
             "closing_id": ids[-1] if start+len(group) == total else None,
+            "reaction_options": [
+                {"beat": beat["id"], "pictures": [
+                    {"id": ref, "art": observations.get(ref, {}).get("art", "")[:140]}
+                    for ref in (beat.get("panels") or [beat["id"], beat["cutaway"]])]}
+                for beat in group if beat["id"] in eligible
+            ],
             "beats": submitted,
             "editor_notes": [n["note"] for n in notes if any(
                 r.partition("-")[0] in chapter_ids for r in n["refs"])],
@@ -73,6 +90,10 @@ def finish_voice(client, beats, observations, verified, notes, target_words=None
             for sid, line in lines.items():
                 if not isinstance(line, str) or not 3 <= word_count(line) <= 52:
                     raise ValueError(f"{sid} requires 3 to 52 spoken words")
+            reactions = result.get("reaction_first", [])
+            if (not isinstance(reactions, list) or len(reactions) > 2
+                    or any(not isinstance(sid, str) or sid not in eligible for sid in reactions)):
+                raise ValueError("Choose at most two supplied reaction options")
 
         response = client.ask("spoken-edit", ULTRA, [
             {"role":"system", "content":PROMPT},
@@ -80,6 +101,10 @@ def finish_voice(client, beats, observations, verified, notes, target_words=None
         ], validate, tokens=min(7600, 160+len(group)*110))
         for beat in group:
             beat["line"] = response["lines"][beat["id"]].strip()
+            if beat["id"] in response.get("reaction_first", []):
+                beat["picture_order"] = "reaction-first"
+            else:
+                beat.pop("picture_order", None)
         # A short, separate pass sees only the final wording and its sources.
         # This catches changes in agency or outcome introduced by the voice edit.
         final = dict(brief)

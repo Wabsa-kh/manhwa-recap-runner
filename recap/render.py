@@ -444,7 +444,7 @@ def _credits(shots, manifest, path):
     path.write_text("\n".join(sections)+"\n", encoding="utf-8")
 
 
-def _beat_pictures(beat, total_frames, sources, ordinal, ingest_dir, kinds):
+def _beat_pictures(beat, total_frames, sources, ordinal, ingest_dir, kinds, *, directed=False):
     sid = beat["id"]
     chapter, primary = sources[sid]
     if kinds.get(sid, "story") != "story":
@@ -454,7 +454,7 @@ def _beat_pictures(beat, total_frames, sources, ordinal, ingest_dir, kinds):
     pictures = [(primary, _scene_panels(primary, ingest_dir, beat.get("focus")))]
     selected = beat.get("panels") or [sid, beat.get("cutaway")]
     used = {primary.get("picture_key") or sid}
-    minimum = 2.6 if beat.get("reveal_at") is not None or beat.get("panels") else 5.5
+    minimum = 2.6 if beat.get("reveal_at") is not None or beat.get("panels") else (4 if directed else 5.5)
     for cut_id in dict.fromkeys(selected):
         if not cut_id or cut_id == sid or total_frames < round(minimum*FPS) or len(pictures) >= 3:
             continue
@@ -578,18 +578,22 @@ def render(manifest, ingest_dir, story, output, *, narrated=False):
             beat_frames = max(3, math.ceil(seconds*FPS) if narrated else round(seconds*FPS))
             if narrated:
                 speech[sid] = (*speech[sid], beat_frames)
-            pictures = _beat_pictures(beat, beat_frames, sources, ordinal, ingest_dir, kinds)
+            pictures = _beat_pictures(beat, beat_frames, sources, ordinal, ingest_dir, kinds, directed=directed)
+            orders = [ordinal[scene["id"]] for scene, _ in pictures]
+            if min(orders) <= previous_order:
+                raise ValueError(f"Beat {sid} would revisit pictures from an earlier scene.")
+            previous_order = max(orders)
+            reaction_first = directed and len(pictures) == 2 and beat.get("picture_order") == "reaction-first"
+            if reaction_first:
+                pictures.reverse()
             shown_ids = [s["id"] for s, _ in pictures]
             cues.append([_clock(cursor), _clock(cursor+beat_frames), chapter["name"],
                          sid, line, " + ".join(shown_ids)])
             for part, (scene, regions) in enumerate(pictures):
                 picture_id = scene["id"]
-                if ordinal[picture_id] <= previous_order:
-                    raise ValueError(f"Pictures must follow chapter and scene order: {picture_id}")
-                previous_order = ordinal[picture_id]
                 # A reveal may retain the first cited panel at left so the
                 # viewer reads from an established moment to a new one.
-                first = pictures[part-1][1][0][2] if part else None
+                first = pictures[part-1][1][0][2] if part and not reaction_first else None
                 background = beat.get("background", "paper")
                 layout = beat.get("layout", "auto")
                 if directed:
