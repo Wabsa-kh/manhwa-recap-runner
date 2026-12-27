@@ -19,6 +19,10 @@ on:
         description: Rewrite and narrate the saved Chapter 1 story for editorial review
         type: boolean
         default: false
+      editor_material:
+        description: Transfer saved Chapter 1 cues and original-size panel stills for review
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -38,6 +42,7 @@ jobs:
           STORY_ONLY: ${{ inputs.story_only }}
           REFRESH_VISUALS: ${{ inputs.refresh_visuals }}
           REWRITE_STORY: ${{ inputs.rewrite_story }}
+          EDITOR_MATERIAL: ${{ inputs.editor_material }}
           MANHWA_GOOGLE_KEYS_JSON: ${{ inputs.rewrite_story && secrets.MANHWA_GOOGLE_KEYS_JSON || '' }}
           MANHWA_GOOGLE_WRITER: gemini-3.5-flash-lite
           STORAGE_BACKEND: blomp
@@ -62,6 +67,25 @@ jobs:
             --include '/library/*/full-recap.mp4' --include '/library/*/assembly.json' \
             --include '/checkpoint/*/volumes.json' --include '/smoke-verification.json'
           python .github/scripts/blomp_smoke.py verify "$scratch/restored"
+          if [[ "$EDITOR_MATERIAL" == true ]]; then
+            rclone --config "$scratch/source.conf" copy \
+              "manhwa-blomp:manhwa-production/smoke/$TESTING_RUN/output" "$scratch/restored" \
+              --include '/videos/*/chapters-0001-0001/story.json' \
+              --include '/videos/*/chapters-0001-0001/observations.json' \
+              --include '/videos/*/chapters-0001-0001/native-checks.json' \
+              --include '/videos/*/chapters-0001-0001/outline.json' \
+              --include '/videos/*/chapters-0001-0001/ingest/**/*.jpg' \
+              --include '/videos/*/chapters-0001-0001/ingest/**/*.png' \
+              --include '/videos/*/chapters-0001-0001/ingest/manifest.json'
+            shopt -s nullglob
+            chapter=("$scratch/restored"/videos/*/chapters-0001-0001)
+            [[ "${#chapter[@]}" == 1 ]]
+            tar -czf "$scratch/editor-material.tar.gz" -C "${chapter[0]}" .
+            rclone --config "$scratch/review.conf" copyto "$scratch/editor-material.tar.gz" \
+              "manhwa-blomp:chapter-review/$TESTING_RUN-editor-material.tar.gz"
+            sha256sum "$scratch/editor-material.tar.gz" | cut -d' ' -f1
+            exit 0
+          fi
           movie=("$scratch/restored"/library/*/full-recap.mp4)
           suffix=
           if [[ "$REFRESH_VISUALS" == true || "$REWRITE_STORY" == true ]]; then
